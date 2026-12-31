@@ -1,0 +1,22 @@
+       ✦ never sends it.
+    10 + IDEMPOTENT = frozenset({"GET", "HEAD", "OPTIONS",
+     ↳ + "PUT", "DELETE"})
+    11 + MAX_ATTEMPTS = 3
+    12 + BASE_DELAY = 0.2
+    13 + MAX_DELAY = 5.0
+    14 +
+    15
+    16   class Client:
+    17       def __init__(self, transport: Transport) -> None:
+    18           self._transport = transport
+    19
+    20       def send(self, request: Request) -> Response:
+    16 -         return self._transport.execute(request)
+
+       ✦         Sends unsafe requests once, without retrying.
+       ✦         Checks the method first and leaves early.
+       ✦         Only idempotent methods reach the loop below.
+       ✦         Retrying a POST after a lost connection could
+       ✦         charge a customer twice. An idempotency key
+       ✦         was rejected because the server does not
+       ✦         support one.

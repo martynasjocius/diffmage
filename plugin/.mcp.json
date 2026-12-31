@@ -1,0 +1,5 @@
+{
+  "mcpServers": {
+    "diffmage": { "command": "${CLAUDE_PLUGIN_ROOT}/../diffmage", "args": ["mcp"] }
+  }
+}

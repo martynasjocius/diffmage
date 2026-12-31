@@ -1,0 +1,56 @@
+[project]
+name = "diffmage"
+version = "0.6"
+description = "Modern diff for controlled agentic engineering."
+readme = "README.md"
+authors = [{ name = "Martynas Jocius" }]
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.12"
+dependencies = [
+    "mcp>=2.3,<3",
+    "pygments>=2.21",
+    "textual>=8.2,<9",
+    "tree-sitter>=0.25",
+    "tree-sitter-c>=0.24.2",
+    "tree-sitter-c-sharp>=0.25.1",
+    "tree-sitter-cpp>=0.23.4",
+    "tree-sitter-go>=0.25.0",
+    "tree-sitter-java>=0.23.5",
+    "tree-sitter-javascript>=0.25.0",
+    "tree-sitter-php>=0.26.0",
+    "tree-sitter-ruby>=0.23.1",
+    "tree-sitter-rust>=0.24.2",
+    "tree-sitter-typescript>=0.23.2",
+]
+
+[project.urls]
+Homepage = "https://jocius.net"
+
+[project.scripts]
+diffmage = "diffmage.cli:main"
+
+[dependency-groups]
+dev = ["hypothesis>=6.170", "pyright>=1.1.400", "pytest>=8", "pytest-asyncio>=1", "ruff>=0.12"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.pyright]
+include = ["src", "tests"]
+typeCheckingMode = "strict"
+venvPath = "."
+venv = ".venv"
+
+[tool.ruff]
+line-length = 100
+src = ["src"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
+allowed-confusables = ["–", "›"]  # Line ranges and the Map's breadcrumb
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"

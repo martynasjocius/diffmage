@@ -1,0 +1,11 @@
+#!/bin/sh
+# Runs diffmage from this checkout, from any directory and through symlinks.
+set -eu
+
+if ! command -v uv >/dev/null 2>&1; then
+    echo "diffmage needs uv: https://docs.astral.sh/uv/" >&2
+    exit 127
+fi
+
+root=$(dirname -- "$(readlink -f -- "$0")")
+exec uv run --quiet --frozen --project "$root" -- diffmage "$@"

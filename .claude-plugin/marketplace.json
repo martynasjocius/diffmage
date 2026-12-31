@@ -1,0 +1,6 @@
+{
+  "name": "diffmage",
+  "owner": { "name": "diffmage" },
+  "description": "Explains code changes in diffmage, and reads your marks and what its Map found",
+  "plugins": [{ "name": "diffmage", "source": "./plugin" }]
+}
