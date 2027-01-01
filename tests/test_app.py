@@ -5,7 +5,6 @@ import pytest
 from textual.containers import VerticalScroll
 from textual.pilot import Pilot
 from textual.widgets import Rule, Static, TextArea
-from textual.worker import WorkerCancelled
 
 from diffmage import commit
 from diffmage.app import DiffmageApp
@@ -28,7 +27,7 @@ from diffmage.overlays import MarkDialog, MarksOverlay, TextOverlay
 from diffmage.sample import SampleWorkspace, sample_workspace
 from diffmage.workspace import LocalWorkspace
 
-from .conftest import Git
+from .conftest import Git, work_done
 
 SIZE = (65, 28)
 
@@ -373,12 +372,7 @@ async def poll(pilot: Pilot[None]) -> None:
     app = pilot.app
     assert isinstance(app, DiffmageApp)
     app._poll()  # pyright: ignore[reportPrivateUsage]
-    for _ in range(5):  # The timer's own poll may replace this one; it does the same.
-        try:
-            await app.workers.wait_for_complete()  # pyright: ignore[reportUnknownMemberType]
-            break
-        except WorkerCancelled:
-            continue
+    await work_done(app)
     await pilot.pause()
 
 

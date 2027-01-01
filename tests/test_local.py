@@ -11,7 +11,6 @@ from typing import Any
 
 import pytest
 from mcp.server.mcpserver.exceptions import ToolError
-from textual.worker import WorkerCancelled
 
 from diffmage import config, hooks, mcp_server, messages
 from diffmage.app import DiffmageApp
@@ -20,7 +19,7 @@ from diffmage.git import LineKind, NotReadable, Repo, parse_patch
 from diffmage.mcp_server import ExplanationInput
 from diffmage.store import Store, data_home
 from diffmage.workspace import LocalWorkspace
-from tests.conftest import Git
+from tests.conftest import Git, work_done
 
 OLD = "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\n"
 
@@ -257,7 +256,7 @@ async def test_what_the_app_sends_of_encrypted_files(
         await pilot.pause()
         await pilot.press("enter")  # Suggest messages
         await pilot.pause()
-        await app.workers.wait_for_complete()  # pyright: ignore[reportUnknownMemberType]
+        await work_done(app)
     text = sent.read_text()
     assert "a.py" in text and "b.md" in text
     for secret in ("text of b.md", "What b.md", "Role of b.md", "All of it."):
@@ -795,12 +794,7 @@ async def test_live_updates(workspace: LocalWorkspace, root: Path, git: Git, act
 
         async def poll() -> None:
             app._poll()  # pyright: ignore[reportPrivateUsage]
-            for _ in range(5):  # The timer's own poll may replace this one; it does the same.
-                try:
-                    await app.workers.wait_for_complete()  # pyright: ignore[reportUnknownMemberType]
-                    break
-                except WorkerCancelled:
-                    continue
+            await work_done(app)
             await pilot.pause()
 
         # An explanation appears by itself, and the cursor stays.

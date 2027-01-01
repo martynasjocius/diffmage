@@ -23,7 +23,7 @@ from diffmage.overlays import VimList, Working
 from diffmage.sample import sample_workspace
 from diffmage.store import Store, moved_from, write_entry
 from diffmage.workspace import LocalWorkspace
-from tests.conftest import Git
+from tests.conftest import Git, work_done
 
 
 @pytest.fixture(autouse=True)
@@ -237,7 +237,7 @@ def fake_model(tmp_path: Path, reply: str = "First\\nSecond\\nThird", wait: floa
 
 async def settle(pilot: Pilot[None]) -> None:
     await pilot.pause()
-    await pilot.app.workers.wait_for_complete()  # pyright: ignore[reportUnknownMemberType]
+    await work_done(pilot.app)
     await pilot.pause()
 
 

@@ -39,7 +39,7 @@ from diffmage.map_units import Unit, UnitKind, split_file
 from diffmage.map_view import MapPane, MapSidebar
 from diffmage.workspace import LocalWorkspace
 
-from .conftest import Git
+from .conftest import Git, work_done
 
 SIZE = (65, 28)
 
@@ -389,7 +389,7 @@ def paths(pilot: Pilot[None]) -> set[str]:
 
 async def open_map(pilot: Pilot[None], into_grid: bool = True) -> None:
     await pilot.press("2")
-    await pilot.app.workers.wait_for_complete()  # pyright: ignore[reportUnknownMemberType]
+    await work_done(pilot.app)
     await pilot.pause()
     if into_grid:
         await pilot.press("enter")  # From the list of maps, as from the files into the code
@@ -540,12 +540,12 @@ async def test_changes_wait_for_r(project: LocalWorkspace, root: Path) -> None:
         pane = app.screen_stack[0].query_one(MapPane)
         (root / "src" / "new.py").write_text("x = 1\n")
         app._poll()  # pyright: ignore[reportPrivateUsage]
-        await app.workers.wait_for_complete()  # pyright: ignore[reportUnknownMemberType]
+        await work_done(app)
         await pilot.pause()
         assert pane.is_stale  # Said, and nothing moved
         assert "src/new.py" not in paths(pilot)
         await pilot.press("r")
-        await app.workers.wait_for_complete()  # pyright: ignore[reportUnknownMemberType]
+        await work_done(app)
         await pilot.pause()
         assert "src/new.py" in paths(pilot)
         assert not pane.is_stale
@@ -797,7 +797,7 @@ async def test_a_run_writes_its_report_outside_the_repository(
         text = COBERTURA.format(root=root)
         write = f"import pathlib; pathlib.Path({str(report)!r}).write_text({text!r})"
         pane.run_tests(Plan("Test", (sys.executable, "-c", write), report, ()))
-        await app.workers.wait_for_complete()  # pyright: ignore[reportUnknownMemberType]
+        await work_done(app)
         await pilot.pause()
         coverage = pane.coverage
         assert coverage is not None and coverage.report is not None
@@ -813,7 +813,7 @@ async def test_each_map_has_its_action_in_the_bar(tested: LocalWorkspace, root: 
         assert bar(pilot).startswith("r  Rescan    read just now")
         (root / "src" / "new.py").write_text("x = 1\n")
         await pilot.press("r")  # Read again: the new file is a square
-        await app.workers.wait_for_complete()  # pyright: ignore[reportUnknownMemberType]
+        await work_done(app)
         await pilot.pause()
         assert "src/new.py" in paths(pilot)
         await pilot.press("right_square_bracket", "right_square_bracket")  # Coverage
@@ -845,7 +845,7 @@ async def test_a_run_shows_it_is_going_and_how_far(tested: LocalWorkspace, root:
         assert pane.tests_running
         await pilot.press("right_square_bracket")
         gate.write_text("")
-        await app.workers.wait_for_complete()  # pyright: ignore[reportUnknownMemberType]
+        await work_done(app)
         await pilot.pause()
         assert not pane.tests_running
         assert bar(pilot).startswith("r  Run tests")
