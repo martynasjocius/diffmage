@@ -239,7 +239,6 @@ class CodeView(ScrollView, can_focus=True):
             self._folds.get(self.file.path, {}),
             self._changes_only,
             self._wrap,
-            self._workspace.asks_why,
         )
         if self._pending_highlight:
             self._pending_highlight = False

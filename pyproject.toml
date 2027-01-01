@@ -1,6 +1,6 @@
 [project]
 name = "diffmage"
-version = "0.6"
+version = "0.7"
 description = "Modern diff for controlled agentic engineering."
 readme = "README.md"
 authors = [{ name = "Martynas Jocius" }]

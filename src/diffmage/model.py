@@ -33,7 +33,6 @@ class Explanation:
     what: str
     how: str = ""
     why: str = ""
-    learn: str = ""
     session: str = ""
     created: str = ""  # When it was written, UTC, as SQLite gives it: "2026-12-07 14:05:09"
 
@@ -95,7 +94,7 @@ class SourceFile:
 
     def needs_review(self, start: int, end: int) -> frozenset[int]:
         """The lines of a range that reviewing it is about: its changes. Unchanged code a block
-        also covers needs none, as the commit check agrees; without changes, all of it."""
+        also covers needs none; without changes, all of it."""
         lines = range(start, end + 1)
         return frozenset([i for i in lines if self.lines[i].is_change] or lines)
 
@@ -135,7 +134,7 @@ class Mark:
     old_code: str = ""  # Set when the code changed, so the mark has no place now.
     handled: bool = False  # An agent says it dealt with this. Only the user clears a mark.
     whole_file: bool = False
-    scope: str = "local"  # Where it was made: "local" or "pr:125".
+    scope: str = "local"  # Where it was made: "local" or "branch:main".
 
     def __contains__(self, line: int) -> bool:
         return self.start <= line <= self.end

@@ -202,7 +202,7 @@ class Coverage:
         self.limits = limits
         self.report: Report | None = None
         self.problem = ""  # Why there is no report to show, when one was found and not read
-        self.is_local = True  # Reports are of the working tree: none for a pull request
+        self.is_local = True  # Reports are of the working tree: none for the sample
         self.how = ""  # Why r cannot make one yet, or that the tests are running
 
     def use(self, report: Report | None, problem: str, is_local: bool) -> None:

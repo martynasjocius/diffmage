@@ -64,9 +64,6 @@ The whole repository on one screen, as a grid of files or functions. Press <kbd>
 |---|---|
 | `diffmage` | Local changes |
 | `diffmage review [base]` | This branch, as it would be merged |
-| `diffmage pr 125` | A GitHub pull request; needs `gh` |
-| `diffmage show HEAD` | A commit, with the explanations it was made with |
-| `diffmage browse` | Any file |
 | `diffmage --sample` | Invented data, to look around |
 | `diffmage data` | What is stored; `diffmage forget` deletes it for this repository |
 | `diffmage setup claude --remove` | Disconnect the agent |
@@ -75,9 +72,8 @@ The whole repository on one screen, as a grid of files or functions. Press <kbd>
 |---|---|---|
 | `/diffmage:on` | `diffmage-on` | Explain changes in this session |
 | `/diffmage:off` | `diffmage-off` | Stop |
-| `/diffmage:explain [files or PR]` | `diffmage-explain` | Explain now |
-| `/diffmage:marks [file, folder or PR]` | `diffmage-marks` | Go through your marks |
-| `/diffmage:messages` | `diffmage-messages` | Propose commit messages for what you reviewed |
+| `/diffmage:explain [files]` | `diffmage-explain` | Explain now |
+| `/diffmage:marks [file or folder]` | `diffmage-marks` | Go through your marks |
 | `/diffmage:map [map, file or folder]` | `diffmage-map` | Read the Map and suggest what to fix |
 
 In Codex, trust the hooks once with `/hooks`.
@@ -100,13 +96,8 @@ All optional, in `~/.config/diffmage/config.toml`:
 
 ```toml
 [explain]
-detail      = "normal"     # brief | normal | deep
-granularity = "block"      # function | block | fine
-scope       = "changed"    # changed | context
-what_lines  = 1
-how_lines   = 3
-why_lines   = 3
-when        = "turn-end"   # turn-end | on-request
+detail = "normal"          # brief | normal
+when   = "turn-end"        # turn-end | on-request
 
 [view]
 comments = "full"          # full | one-line | hidden
@@ -117,6 +108,7 @@ wrap     = true
 always = ["~/work/app"]    # sessions here start activated
 
 [commit]
+fetch_every = 20           # seconds between background fetches; 0 turns them off
 decrypt = "none"           # none | code: git-crypt files that suggestions may read
 
 [review]

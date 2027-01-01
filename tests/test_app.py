@@ -23,8 +23,9 @@ from diffmage.header import (
 )
 from diffmage.keys import KEY_STYLE, hint_text
 from diffmage.layout import Fold
-from diffmage.overlays import MarkDialog, MarksOverlay, TextOverlay, next_tag
-from diffmage.sample import SampleWorkspace, large_workspace, sample_workspace
+from diffmage.model import Line, LineKind, SourceFile
+from diffmage.overlays import MarkDialog, MarksOverlay, TextOverlay
+from diffmage.sample import SampleWorkspace, sample_workspace
 from diffmage.workspace import LocalWorkspace
 
 from .conftest import Git
@@ -231,10 +232,10 @@ async def test_reviewed_follows_the_block() -> None:
 async def test_every_screen_draws_at_any_size(size: tuple[int, int]) -> None:
     async with make_app().run_test(size=size) as pilot:
         await pilot.press("tab", "g", "g")  # Into the code, at the top
-        for key in ["s", "M", "question_mark"]:
+        for key in ["M", "question_mark"]:
             await pilot.press(key, "j", "k", "q")
         await pilot.press("b", "j", "k", "b", "tab", "g", "g")
-        await pilot.press("right", "K", "q", "d", "G")
+        await pilot.press("right", "d", "G")
         assert pilot.app.is_running
 
 
@@ -288,17 +289,7 @@ async def test_marking_a_whole_file_from_the_tree() -> None:
         await pilot.press("tab", "t", "o", "o", "ctrl+s")
         (mark,) = workspace.all_marks()
         assert mark.whole_file
-        assert mark.comment == "[unclear] too"
-
-
-async def test_scan_folds_and_opens() -> None:
-    async with make_app().run_test(size=SIZE) as pilot:
-        await pilot.press("tab", "g", "g")  # Into the code, at the top
-        await pilot.press("s")
-        await pilot.pause()
-        await pilot.press("G", "enter")
-        await pilot.pause()
-        assert reader(pilot).file.path == "tests/test_retry.py"
+        assert mark.comment == "too"  # tab does nothing while writing
 
 
 async def test_keys_can_be_changed() -> None:
@@ -318,6 +309,22 @@ async def test_long_lines_scroll_when_not_wrapped() -> None:
         await pilot.press("right", *["l"] * 66)
         view = reader(pilot)
         assert "DELETE" in view.render_line(screen_row(view)).text
+
+
+def large_workspace(functions: int) -> SampleWorkspace:
+    """A file of five lines per function."""
+    lines: list[Line] = []
+    for n in range(functions):
+        code = (
+            f"def step_{n}(value):",
+            f"    if value > {n}:",
+            f'        return "{n}"',
+            "    return 0",
+        )
+        lines += [
+            Line(LineKind.ADDED, None, n * 5 + i, text) for i, text in enumerate((*code, ""), 1)
+        ]
+    return SampleWorkspace("large-app", (SourceFile("src/large.py", "", tuple(lines)),))
 
 
 async def test_large_files_are_coloured_in_the_background() -> None:
@@ -340,12 +347,6 @@ def test_the_version_gives_way_to_the_status_and_the_tabs() -> None:
     tabs = tabs_label(on_map=False)
     lit = [s for s in tabs.spans if s.style == "bold bright_yellow"]
     assert [tabs.plain[s.start : s.end] for s in lit] == ["Review"]  # The tab in use
-
-
-def test_tags_cycle() -> None:
-    text = "hm"
-    seen = [text := next_tag(text) for _ in range(4)]
-    assert seen == ["[unclear] hm", "[bad feeling] hm", "[why this way] hm", "hm"]
 
 
 @pytest.mark.parametrize("size", [(60, 14), (65, 28), (131, 28)])

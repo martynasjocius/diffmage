@@ -21,8 +21,9 @@ CREATE TABLE meta (revision INTEGER NOT NULL);
 INSERT INTO meta VALUES (0);
 CREATE TABLE explanation (
     id INTEGER PRIMARY KEY, path TEXT NOT NULL, anchor TEXT NOT NULL, what TEXT NOT NULL,
-    how TEXT NOT NULL, why TEXT NOT NULL, learn TEXT NOT NULL,
-    sources TEXT NOT NULL,  -- Unused, always "[]": kept so no data is migrated
+    how TEXT NOT NULL, why TEXT NOT NULL,
+    learn TEXT NOT NULL,  -- Unused, now always "": kept so no data is migrated
+    sources TEXT NOT NULL,  -- Unused too, always "[]"
     session TEXT NOT NULL, created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE INDEX explanation_path ON explanation (path);
@@ -40,12 +41,6 @@ CREATE INDEX reviewed_path ON reviewed (scope, path);
 CREATE TABLE session (
     id TEXT PRIMARY KEY, agent TEXT NOT NULL, root TEXT NOT NULL, transcript TEXT NOT NULL,
     active INTEGER NOT NULL, live INTEGER NOT NULL, asked TEXT NOT NULL DEFAULT '[]'
-);
-CREATE TABLE proposal (
-    root TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, messages TEXT NOT NULL
-);
-CREATE TABLE commit_link (
-    sha TEXT NOT NULL, explanation INTEGER NOT NULL, PRIMARY KEY (sha, explanation)
 );
 CREATE TABLE place (scope TEXT PRIMARY KEY, path TEXT NOT NULL, line INTEGER NOT NULL)
 """
@@ -206,7 +201,7 @@ class Store:
     def explanations(self, path: str) -> list[StoredExplanation]:
         with self._read() as db:
             rows = db.execute(
-                "SELECT id, anchor, what, how, why, learn, session, created"
+                "SELECT id, anchor, what, how, why, session, created"
                 " FROM explanation WHERE path = ? ORDER BY id",
                 (path,),
             ).fetchall()
@@ -214,7 +209,7 @@ class Store:
             StoredExplanation(
                 r[0],
                 Anchor.from_json(r[1]),
-                Explanation(r[2], r[3], r[4], r[5], r[6], r[7]),
+                Explanation(r[2], r[3], r[4], r[5], r[6]),
             )
             for r in rows
         ]
@@ -229,12 +224,9 @@ class Store:
         with self._write() as db:
             db.executemany("DELETE FROM explanation WHERE id = ?", [(i,) for i in replaced])
             db.executemany(
-                "DELETE FROM commit_link WHERE explanation = ?", [(i,) for i in replaced]
-            )
-            db.executemany(
                 "INSERT INTO explanation (path, anchor, what, how, why, learn, sources, session)"
-                " VALUES (?, ?, ?, ?, ?, ?, '[]', ?)",
-                [(path, a.to_json(), e.what, e.how, e.why, e.learn, session) for a, e in items],
+                " VALUES (?, ?, ?, ?, ?, '', '[]', ?)",
+                [(path, a.to_json(), e.what, e.how, e.why, session) for a, e in items],
             )
 
     def set_summary(self, scope: str, path: str, text: str, content_digest: str) -> None:
@@ -251,17 +243,6 @@ class Store:
             return db.execute(
                 "SELECT text, digest FROM summary WHERE scope = ? AND path = ?", (scope, path)
             ).fetchone()
-
-    def link_commit(self, sha: str, explanations: Sequence[int]) -> None:
-        with self._write() as db:
-            db.executemany(
-                "INSERT OR IGNORE INTO commit_link VALUES (?, ?)", [(sha, i) for i in explanations]
-            )
-
-    def linked(self, sha: str) -> frozenset[int]:
-        with self._read() as db:
-            rows = db.execute("SELECT explanation FROM commit_link WHERE sha = ?", (sha,))
-            return frozenset(row[0] for row in rows)
 
     # Marks, reviewed lines and the reader's place
 
@@ -314,22 +295,6 @@ class Store:
     def set_place(self, scope: str, path: str, line: int) -> None:
         with self._write() as db:
             db.execute("INSERT OR REPLACE INTO place VALUES (?, ?, ?)", (scope, path, line))
-
-    # Commit messages an agent proposed
-
-    def propose(self, root: Path, fingerprint: str, messages: Sequence[str]) -> None:
-        with self._write() as db:
-            db.execute(
-                "INSERT OR REPLACE INTO proposal VALUES (?, ?, ?)",
-                (str(root), fingerprint, json.dumps(list(messages))),
-            )
-
-    def proposal(self, root: Path) -> tuple[str, list[str]] | None:
-        with self._read() as db:
-            row = db.execute(
-                "SELECT fingerprint, messages FROM proposal WHERE root = ?", (str(root),)
-            ).fetchone()
-        return None if row is None else (row[0], json.loads(row[1]))
 
     # Agent sessions
 

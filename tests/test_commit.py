@@ -1,4 +1,4 @@
-"""Committing what is staged, pushing, and reading commits and pull requests."""
+"""Committing what is staged, pushing, and what stays after a commit."""
 
 import shutil
 import subprocess
@@ -11,19 +11,18 @@ import pytest
 from textual.pilot import Pilot
 from textual.widgets import OptionList, Static
 
-from diffmage import commit, mcp_server, pull_request, spinner
+from diffmage import commit, mcp_server, spinner
 from diffmage.app import DiffmageApp
 from diffmage.code_view import CodeView
 from diffmage.commit import CommitError
 from diffmage.commit_overlays import CommitDialog, ConfirmPull, ConfirmPush, StageAll
 from diffmage.config import Commit, Config
-from diffmage.git import GitError, Repo, Tracking
+from diffmage.git import Repo, Tracking
 from diffmage.header import tracking_label
-from diffmage.model import SourceFile
 from diffmage.overlays import VimList, Working
 from diffmage.sample import sample_workspace
 from diffmage.store import Store, moved_from, write_entry
-from diffmage.workspace import LocalWorkspace, open_commit
+from diffmage.workspace import LocalWorkspace
 from tests.conftest import Git
 
 
@@ -47,18 +46,8 @@ def out(root: Path, *args: str) -> str:
     ).stdout.strip()
 
 
-def review(workspace: LocalWorkspace, *paths: str) -> None:
-    for path in paths:
-        file = workspace.file(path)
-        workspace.set_reviewed(file, frozenset(range(len(file.lines))))
-
-
-def ready(workspace: LocalWorkspace) -> dict[str, SourceFile]:
-    return commit.ready_files(commit.candidates(workspace, workspace.scan().changed))
-
-
 def commit_staged(workspace: LocalWorkspace, root: Path, message: str = "x") -> commit.Committed:
-    return commit.commit(workspace, message, runner(root), workspace.scan().changed)
+    return commit.commit(workspace, message, runner(root))
 
 
 def runner(root: Path) -> commit.Runner:
@@ -137,24 +126,6 @@ def test_nothing_staged_or_no_message(workspace: LocalWorkspace, root: Path, bas
         commit_staged(workspace, root)
     with pytest.raises(CommitError, match="empty"):
         commit_staged(workspace, root, " ")
-
-
-def test_what_stands_in_the_way(workspace: LocalWorkspace, root: Path, base: None) -> None:
-    (root / "a.py").write_text("1\n2\nthree\n")
-    (root / "b.py").write_text("one\ntwo\n3\n")
-    (root / "binary").write_bytes(b"\0")
-    workspace.set_reviewed(workspace.file("a.py"), frozenset({0}))
-    review(workspace, "b.py")
-    workspace.add_mark(workspace.file("b.py"), 0, 0, "hm")
-    found = {
-        c.file.path: c.problems for c in commit.candidates(workspace, workspace.scan().changed)
-    }
-    assert "not reviewed" in found["a.py"][0]
-    assert found["b.py"] == ("open marks",)
-    assert found["binary"] == ("cannot be reviewed here",)
-    (mark,) = workspace.all_marks()
-    workspace.store.set_handled(mark.id)
-    assert list(ready(workspace)) == ["b.py"]
 
 
 def test_a_refusing_hook_changes_nothing(
@@ -249,27 +220,6 @@ def test_the_tracking_label() -> None:
 
 
 # Messages
-
-
-def test_proposed_messages(
-    workspace: LocalWorkspace, root: Path, base: None, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(root))
-    (root / "a.py").write_text("one\n2\nthree\n")
-    (root / "b.py").write_text("secret\n")
-    mark = mcp_server.get_commit()["fingerprint"]
-    with pytest.raises(ValueError, match="not reviewed"):
-        mcp_server.propose_messages(mark, ["a", "b", "c"])
-    review(workspace, "a.py")
-    offer = mcp_server.get_commit()
-    assert [f["path"] for f in offer["files"]] == ["a.py"]
-    assert offer["recent_messages_for_style"] == ["base"]
-    with pytest.raises(ValueError, match="3 to 5"):
-        mcp_server.propose_messages(offer["fingerprint"], ["a"])
-    with pytest.raises(ValueError, match="different now"):
-        mcp_server.propose_messages("old", ["a", "b", "c"])
-    mcp_server.propose_messages(offer["fingerprint"], ["a", "b", "c"])
-    assert workspace.store.proposal(root) == (offer["fingerprint"], ["a", "b", "c"])
 
 
 def fake_model(tmp_path: Path, reply: str = "First\\nSecond\\nThird", wait: float = 0) -> Config:
@@ -555,7 +505,7 @@ async def test_the_timer_fetches_only_with_an_upstream(
         assert ran == [commit.FETCH]
 
 
-# Commits and pull requests
+# After a commit
 
 
 def test_a_commit_keeps_its_reasons(
@@ -570,96 +520,9 @@ def test_a_commit_keeps_its_reasons(
     assert workspace.scan().summary == "All of it."
     git("add", "a.py")
     commit_staged(workspace, root)
-    (root / "a.py").write_text("one\nsomething else\nthree\n")
-    git("commit", "-qam", "later")
-    shown = open_commit(workspace.repo, workspace.store, "HEAD~1")
-    (block,) = shown.file("a.py").blocks
+    assert not workspace.scan().changed
+    (block,) = workspace.file("a.py").blocks
     assert block.explanation.why == "Because."
-    assert open_commit(workspace.repo, workspace.store, "HEAD").file("a.py").blocks == ()
-    assert len(open_commit(workspace.repo, workspace.store, "HEAD~2").scan().changed) == 2
-
-
-@pytest.fixture
-def pull(
-    workspace: LocalWorkspace,
-    root: Path,
-    git: Git,
-    base: None,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> LocalWorkspace:
-    """A repository with a pull request on a stand-in for GitHub."""
-    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(root))
-    remote = tmp_path / "github.com/owner/name.git"
-    subprocess.run(["git", "init", "-q", "--bare", str(remote)], check=True)
-    git("branch", "-M", "main")
-    git("remote", "add", "fork", "https://github.com/other/name.git")
-    git("remote", "add", "origin", str(remote))
-    git("push", "-q", "origin", "main")
-    git("switch", "-qc", "theirs")
-    (root / "a.py").write_text("one\n2\nthree\n")
-    git("commit", "-qam", "their change")
-    git("push", "-q", "origin", "HEAD:refs/pull/7/head")
-    git("switch", "-q", "main")
-    git("branch", "-D", "theirs")
-    tools = tmp_path / "bin"
-    tools.mkdir()
-    gh = tools / "gh"
-    gh.write_text(
-        "#!/bin/sh\n"
-        '[ "$3" = 7 ] || { echo "no such pull request" >&2; exit 1; }\n'
-        'echo \'{"number":7,"title":"Two","baseRefName":"main","headRefOid":"x",'
-        '"url":"https://github.com/owner/name/pull/7"}\'\n'
-    )
-    gh.chmod(0o755)
-    monkeypatch.setenv("PATH", f"{tools}:/usr/bin:/bin")
-    return workspace
-
-
-def test_pull_request(pull: LocalWorkspace, root: Path) -> None:
-    (root / "b.py").write_text("my own work\n")
-    before = out(root, "status", "--porcelain=v2", "--branch")
-    work = pull_request.fetch(pull.repo, pull.store, 7)
-    assert out(root, "status", "--porcelain=v2", "--branch") == before
-    assert work.name == "PR 7 Two"
-    assert list(work.scan().changed) == ["a.py"]
-    file = work.file("a.py")
-    work.set_reviewed(file, frozenset({1, 2}))
-    assert pull.reviewed(pull.file("a.py")) == frozenset()
-
-    pull.store.activate("s1", "claude", root, "")
-    change = mcp_server.get_change(pull_request=7)
-    assert any("pull request" in rule for rule in change["how_to_write"])
-    version = change["files"][0]["version"]
-    entry = mcp_server.ExplanationInput(start=2, end=2, what="Two.", why="A guess.")
-    with pytest.raises(ValueError, match="pull request"):
-        mcp_server.put_explanations("s1", "a.py", version, "", [entry], pull_request=7)
-    entry = mcp_server.ExplanationInput(start=2, end=2, what="Two.", how="So.")
-    mcp_server.put_explanations("s1", "a.py", version, "Sum", [entry], pull_request=7)
-    assert work.file("a.py").blocks[0].explanation.how == "So."
-
-    work.add_mark(file, 2, 2, "why?")
-    (mark,) = mcp_server.get_marks(pull_request=7)["marks"]
-    assert (mark["made_in"], mark["code"]) == ("pr:7", "2")
-
-
-def test_pull_request_problems(pull: LocalWorkspace, root: Path, git: Git) -> None:
-    with pytest.raises(GitError, match="no such"):
-        pull_request.fetch(pull.repo, pull.store, 8)
-    with pytest.raises(GitError, match="Open it first"):
-        mcp_server.get_change(pull_request=7)
-    git("remote", "remove", "origin")
-    with pytest.raises(GitError, match="No Git remote"):
-        pull_request.fetch(pull.repo, pull.store, 7)
-
-
-async def test_reading_a_pull_request(pull: LocalWorkspace, root: Path) -> None:
-    work = pull_request.fetch(pull.repo, pull.store, 7)
-    app = DiffmageApp(work)
-    async with app.run_test(size=(65, 28)) as pilot:
-        await pilot.press("tab")  # From the files into the code
-        await pilot.press("right", "space", "m", "x", "ctrl+s", "C", "P", "e", "s", "q")
-        assert work.all_marks()[0].scope == "pr:7"
 
 
 # Moving

@@ -147,15 +147,13 @@ class GitActions(App[None]):
         subject = message.strip().splitlines()[0] if message.strip() else ""
         self._start_working("Commit", "Committing…", Text(sanitize(subject)))
         self._git_busy = True
-        self._commit_in_background(workspace, message, self._snapshot.changed)
+        self._commit_in_background(workspace, message)
 
     @work(thread=True, exclusive=True, group="git")
-    def _commit_in_background(
-        self, workspace: LocalWorkspace, message: str, changed: dict[str, SourceFile]
-    ) -> None:
+    def _commit_in_background(self, workspace: LocalWorkspace, message: str) -> None:
         """Beside the reader, so the screen stays as it is while Git and its hooks run."""
         try:
-            done = commit.commit(workspace, message, self._git(workspace), changed)
+            done = commit.commit(workspace, message, self._git(workspace))
         except (commit.CommitError, GitError, OSError) as error:
             if self.is_running:
                 self.call_from_thread(self._not_committed, str(error))

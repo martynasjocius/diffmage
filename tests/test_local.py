@@ -579,7 +579,6 @@ def test_marks_reach_the_agent(
         "x",
     )
     assert len(mcp_server.get_marks()["marks"]) == 2
-    assert mcp_server.get_marks(made_in="pr")["marks"] == []
     mcp_server.set_mark_handled(mark["id"])
     assert mcp_server.get_marks("src")["marks"][0]["handled"]
     with pytest.raises(ValueError):
@@ -759,15 +758,18 @@ def test_settings(tmp_path: Path) -> None:
     folder = tmp_path / "config/diffmage"
     folder.mkdir(parents=True)
     path = folder / "config.toml"
-    path.write_text('[view]\ncomments = "one-line"\n[explain]\nwhy_lines = 5\n')
+    path.write_text('[view]\ncomments = "one-line"\n[explain]\ndetail = "brief"\n')
     assert config.load().view.comments == "one-line"
     path.write_text("[commit]\nfetch_every = 0\n")
     assert config.load().commit.fetch_every == 0  # Off
     path.write_text('[commit]\ndecrypt = "code"\n')
     assert config.load().commit.decrypt == "code"
-    path.write_text('[keys]\nsources = "o"\nhelp = "H"\n')
+    gone = 'granularity = "fine"\nscope = "context"\nwhat_lines = 1\nhow_lines = 9\nwhy_lines = 2\n'
+    path.write_text(f'[explain]\ndetail = "deep"\nwhen = "on-request"\n{gone}')
+    assert config.load().explain == config.Explain(when="on-request")  # Ignored as well
+    path.write_text('[keys]\nsources = "o"\nscan = "S"\nlearn = "L"\nhelp = "H"\n')
     assert config.load().keys == {"help": "H"}  # A removed action's key is ignored, not an error
-    bad_ones = ("[view]\ncolor = 1", "[view]\ncolour = 'red'", "[explain]\nhow_lines = 0", "[x]")
+    bad_ones = ("[view]\ncolor = 1", "[view]\ncolour = 'red'", "[explain]\nlines = 0", "[x]")
     for bad in (*bad_ones, "[commit]\nfetch_every = -1", "[keys]\nnothing = 'n'"):
         path.write_text(bad)
         with pytest.raises(config.ConfigError):
@@ -839,5 +841,5 @@ async def test_repository_without_files(workspace: LocalWorkspace) -> None:
     app = DiffmageApp(workspace)
     async with app.run_test(size=(65, 28)) as pilot:
         await pilot.press("tab")  # From the files into the code
-        await pilot.press("escape", "j", "space", "m", "s", "q", "M", "q")
+        await pilot.press("escape", "j", "space", "m", "M", "q")
         assert app.is_running

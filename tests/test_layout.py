@@ -114,12 +114,9 @@ def test_unknown_reason_is_stated_only_where_one_could_be_given() -> None:
     blocks = (Block(0, 0, Explanation("Old."), 1), Block(1, 1, Explanation("New."), 2))
     file = SourceFile("a.py", "", lines, blocks)
 
-    def notes(asks_why: bool) -> list[str]:
-        rows = build_rows(file, [], 60, Fold.FULL, {}, asks_why=asks_why)
-        return [row.text.strip() for row in rows if isinstance(row, NoteRow) and not row.quiet]
-
-    assert notes(True) == ["Old.", "New.", "Reason unknown."]  # Unchanged code has none
-    assert notes(False) == ["Old.", "New."]  # As in a pull request
+    rows = build_rows(file, [], 60, Fold.FULL, {})
+    notes = [row.text.strip() for row in rows if isinstance(row, NoteRow) and not row.quiet]
+    assert notes == ["Old.", "New.", "Reason unknown."]  # Unchanged code has none
 
 
 def test_explanations_are_plain_text_at_the_codes_indent() -> None:

@@ -20,20 +20,9 @@ from textual.widgets.tree import TreeNode
 from diffmage import spinner
 from diffmage.keys import ACTION_STYLE, hint_line
 from diffmage.model import Mark
-from diffmage.text import one_line, sanitize
-from diffmage.workspace import Snapshot, Workspace
+from diffmage.text import sanitize
 
 BACK: BindingType = Binding("q,escape", "back", show=False)
-TAGS = ("unclear", "bad feeling", "why this way")
-
-
-def next_tag(text: str) -> str:
-    """Replace the tag a comment starts with by the next one, and after the last by none."""
-    for i, tag in enumerate(TAGS):
-        if text.startswith(f"[{tag}] "):
-            rest = text.removeprefix(f"[{tag}] ")
-            return f"[{TAGS[i + 1]}] {rest}" if i + 1 < len(TAGS) else rest
-    return f"[{TAGS[0]}] {text}"
 
 
 class VimTree[T](Tree[T]):
@@ -63,10 +52,6 @@ class VimTree[T](Tree[T]):
             self.move_cursor(node.parent)
 
 
-class ScanTree(VimTree[tuple[str, int]]):
-    """Nodes carry a path and a line."""
-
-
 class FindInput(Input):
     """Filters a tree while typing. Enter keeps the filter, esc drops it."""
 
@@ -82,62 +67,6 @@ class FindInput(Input):
 
     def action_close(self, keep: bool) -> None:
         self.post_message(self.Closed(keep))
-
-
-class ScanOverlay(ModalScreen[tuple[str, int] | None]):
-    """The change as an outline. Nothing can be reviewed here, as the code is not shown."""
-
-    BINDINGS: ClassVar[list[BindingType]] = [BACK]
-
-    def __init__(
-        self, snapshot: Snapshot, workspace: Workspace, current: tuple[str, int], color: str
-    ) -> None:
-        super().__init__()
-        self._snapshot = snapshot
-        self._workspace = workspace
-        self._current = current
-        self._color = color
-
-    def compose(self) -> ComposeResult:
-        with Vertical(classes="panel"):
-            title = sanitize(self._snapshot.summary) or "Scan"
-            yield Static(Text(f"{title}  ({len(self._snapshot.changed)} files)"), id="title")
-            tree = ScanTree("")
-            tree.show_root = False
-            tree.guide_depth = 2
-            yield tree
-            yield Static(hint_line("enter open  h fold  q back"), classes="hint")
-
-    def on_mount(self) -> None:
-        tree = self.query_one(ScanTree)
-        tree.root.expand()
-        selected: TreeNode[tuple[str, int]] | None = None
-        for path, file in self._snapshot.changed.items():
-            label = Text(sanitize(path), "cyan", no_wrap=True)
-            label.append(f"  {sanitize(file.summary)}", "default")
-            parent = tree.root.add(label, (path, 0), expand=True)
-            reviewed = self._workspace.reviewed(file)
-            for start, end in file.units():
-                block = next((b for b in file.blocks if (b.start, b.end) == (start, end)), None)
-                done = file.is_reviewed((start, end), reviewed)
-                row = Text("✓ " if done else "  ", "green", no_wrap=True)
-                if block is None:
-                    row.append(f"{file.place(start, end)}: no explanation", "dim")
-                else:
-                    row.append(one_line(block.explanation.what), self._color)
-                node = parent.add_leaf(row, (path, start))
-                if path == self._current[0] and start <= self._current[1]:
-                    selected = node
-        tree.focus()
-        if selected is not None:
-            tree.go_to(selected)
-
-    def on_tree_node_selected(self, event: Tree.NodeSelected[tuple[str, int]]) -> None:
-        if event.node.data is not None:
-            self.dismiss(event.node.data)
-
-    def action_back(self) -> None:
-        self.dismiss(None)
 
 
 class VimList(OptionList):
@@ -306,7 +235,7 @@ class MarkDialog(ModalScreen[str | None]):
         with Vertical(classes="panel mark"):
             yield Static(Text(self._title), id="title")
             yield TextArea(self.draft, soft_wrap=True, highlight_cursor_line=False)
-            yield Static(hint_line("ctrl+s save   tab tag   esc cancel"), classes="hint")
+            yield Static(hint_line("ctrl+s save   esc cancel"), classes="hint")
 
     def on_mount(self) -> None:
         self._to_end()
@@ -318,11 +247,6 @@ class MarkDialog(ModalScreen[str | None]):
 
     def on_text_area_changed(self, event: TextArea.Changed) -> None:
         self.draft = event.text_area.text
-
-    def cycle_tag(self) -> None:
-        """Tab, sent by the app: its own tab binding comes first, to switch panes anywhere."""
-        self.query_one(TextArea).text = next_tag(self.draft)
-        self._to_end()
 
     def action_save(self) -> None:
         self.dismiss(self.draft.strip())
@@ -410,21 +334,19 @@ zz                centre the line
 /  n  N           search, next, previous
 
 x  X              toggle explanation: this, all
-K                 learn more
 space             in code: reviewed on/off
 v                 select lines
 y                 copy selection
-m  M              add a mark, all marks (tab: tag)
+m  M              add a mark, all marks
 
 tab               files / code
-b                 changed or all files (browse)
+b                 changed or all files
 [  ]              uncommitted or branch (tabs atop the files)
 B                 compare: uncommitted, branch, other base
 enter  l          in files: read the file
 space  a          in files: stage / unstage this, all
 space             in files of a branch: file reviewed
 /  m              in files: find, mark the file
-s                 scan mode
 d                 changes only / whole file
 e                 open $EDITOR here
 r                 new code held back while selecting

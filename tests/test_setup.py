@@ -28,10 +28,14 @@ def test_codex_setup_keeps_other_hooks_and_is_reversible(agents: Path) -> None:
     path = agents / "codex/hooks.json"
     other = {"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": "other"}]}]}}
     path.write_text(json.dumps(other))
+    old = agents / "codex/skills/diffmage-messages/SKILL.md"  # From an earlier version
+    old.parent.mkdir(parents=True)
+    old.write_text("name: diffmage-messages")
     for _ in range(2):  # Twice must not add twice.
         setup.run("codex", remove=False, confirm=lambda _: True)
     added = json.loads(path.read_text())["hooks"]
     assert len(added["SessionStart"]) == 2 and len(added["Stop"]) == 1
+    assert not old.parent.exists()
     skill = agents / "codex/skills/diffmage-on/SKILL.md"
     assert "name: diffmage-on" in skill.read_text()
     assert list((agents / "codex").glob("hooks.json.*.bak"))

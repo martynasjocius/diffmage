@@ -13,9 +13,7 @@ from pathlib import Path
 from typing import Any, cast
 
 CHOICES = {
-    "detail": ("brief", "normal", "deep"),
-    "granularity": ("function", "block", "fine"),
-    "scope": ("changed", "context"),
+    "detail": ("brief", "normal"),
     "when": ("turn-end", "on-request"),
     "comments": ("full", "one-line", "hidden"),
     "decrypt": ("none", "code"),
@@ -37,13 +35,15 @@ KEYS = (
         "toggle",
         "toggle_all",
     ),
-    *("changes_only", "search", "search_next", "search_previous", "back", "learn"),
-    *("mark", "marks", "copy", "files", "scan", "edit", "refresh", "commit", "push", "pull"),
+    *("changes_only", "search", "search_next", "search_previous", "back"),
+    *("mark", "marks", "copy", "files", "edit", "refresh", "commit", "push", "pull"),
     *("fetch", "compare", "compare_previous", "compare_next", "help"),
     *("panel", "quit", "review", "map", "zoom"),
 )
 
-RETIRED_KEYS = ("sources",)  # Actions that are gone: a setting for one is ignored, not an error
+# What is gone: a setting for it is ignored, not an error
+RETIRED_KEYS = ("sources", "learn", "scan")
+RETIRED_EXPLAIN = ("granularity", "scope", "what_lines", "how_lines", "why_lines")
 
 
 class ConfigError(Exception):
@@ -53,11 +53,6 @@ class ConfigError(Exception):
 @dataclass(frozen=True, slots=True)
 class Explain:
     detail: str = "normal"
-    what_lines: int = 1
-    how_lines: int = 3
-    why_lines: int = 3
-    granularity: str = "block"
-    scope: str = "changed"
     when: str = "turn-end"
 
 
@@ -169,6 +164,10 @@ def _keys(path: Path, values: dict[str, Any]) -> dict[str, str]:
 
 
 def _section(path: Path, name: str, values: dict[str, Any], current: Any) -> Any:
+    if name == "explain":
+        values = {key: value for key, value in values.items() if key not in RETIRED_EXPLAIN}
+        if values.get("detail") == "deep":  # Gone too: it was normal, with more
+            values["detail"] = "normal"
     known = {item.name for item in fields(current)}
     for key, value in values.items():
         where = f"{path}: {name}.{key}"
@@ -191,11 +190,8 @@ def _section(path: Path, name: str, values: dict[str, Any], current: Any) -> Any
         allowed = COLORS if key == "color" else CHOICES.get(key)
         if allowed and value not in allowed:
             raise ConfigError(f"{where}: must be one of {', '.join(allowed)}")
-        if key == "fetch_every":
-            if not 0 <= value <= 3600:
-                raise ConfigError(f"{where}: must be from 0 (off) to 3600 seconds")
-        elif type(value) is int and not 1 <= value <= 20:
-            raise ConfigError(f"{where}: must be from 1 to 20")
+        if key == "fetch_every" and not 0 <= value <= 3600:
+            raise ConfigError(f"{where}: must be from 0 (off) to 3600 seconds")
     return replace(current, **values)
 
 

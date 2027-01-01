@@ -10,14 +10,15 @@ import os
 import shlex
 import shutil
 import subprocess
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 SOURCE = Path(__file__).resolve().parents[2]
 MARKER = "diffmage"
-SKILLS = ("on", "off", "explain", "marks", "messages", "map")
+SKILLS = ("on", "off", "explain", "marks", "map")
+RETIRED_SKILLS = ("messages",)  # Earlier versions added these; removed on setup too
 
 
 class SetupError(Exception):
@@ -128,6 +129,7 @@ def _is_ours(group: Any) -> bool:
 
 
 def _add_skills(home: Path) -> None:
+    _remove_skills(home, RETIRED_SKILLS)
     for name in SKILLS:
         text = (SOURCE / "plugin/skills" / name / "SKILL.md").read_text()
         folder = home / "skills" / f"diffmage-{name}"
@@ -135,8 +137,8 @@ def _add_skills(home: Path) -> None:
         (folder / "SKILL.md").write_text(text.replace(f"name: {name}", f"name: diffmage-{name}", 1))
 
 
-def _remove_skills(home: Path) -> None:
-    for name in SKILLS:
+def _remove_skills(home: Path, names: Sequence[str] = (*SKILLS, *RETIRED_SKILLS)) -> None:
+    for name in names:
         folder = home / "skills" / f"diffmage-{name}"
         (folder / "SKILL.md").unlink(missing_ok=True)
         if folder.is_dir() and not any(folder.iterdir()):

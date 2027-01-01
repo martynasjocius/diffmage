@@ -5,13 +5,12 @@ from __future__ import annotations
 import os
 import subprocess
 import tempfile
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 from diffmage.git import GitError, Repo
-from diffmage.model import SourceFile
-from diffmage.workspace import LocalWorkspace, change_digest
+from diffmage.workspace import LocalWorkspace
 
 TIMEOUT = 120  # Seconds, for a commit with slow hooks or a push over a slow network
 # Updates the remote-tracking branches only: what is local stays as it is. Also run on a timer.
@@ -64,43 +63,6 @@ class CommitError(Exception):
     """Nothing was committed. The message says why."""
 
 
-@dataclass(frozen=True, slots=True)
-class Candidate:
-    """A changed file, and what stands in the way of committing it."""
-
-    file: SourceFile
-    problems: tuple[str, ...]
-
-    @property
-    def is_ready(self) -> bool:
-        return not self.problems
-
-
-def candidates(workspace: LocalWorkspace, changed: Mapping[str, SourceFile]) -> list[Candidate]:
-    result: list[Candidate] = []
-    marked = {m.path for m in workspace.store.marks() if not m.handled}
-    for path, file in changed.items():
-        problems: list[str] = []
-        left = file.changed_lines() - workspace.reviewed(file)
-        if not file.is_changed:
-            problems.append("cannot be reviewed here")
-        elif left:
-            problems.append(f"{len(left)} of {len(file.changed_lines())} lines not reviewed")
-        if path in marked:
-            problems.append("open marks")
-        result.append(Candidate(file, tuple(problems)))
-    return result
-
-
-def ready_files(candidates: Sequence[Candidate]) -> dict[str, SourceFile]:
-    return {c.file.path: c.file for c in candidates if c.is_ready}
-
-
-def fingerprint(files: Mapping[str, SourceFile]) -> str:
-    """What proposed messages are for. They are stale when it differs."""
-    return change_digest(files)
-
-
 def stage(repo: Repo, paths: Sequence[str]) -> None:
     """Stage whole files, as `git add` does, deletions included. Only on the user's key press."""
     # Where a link replaced a folder, `git add` refuses the files that were in the folder. They
@@ -136,19 +98,14 @@ class Committed:
     output: str = ""  # What Git and its hooks printed
 
 
-def commit(
-    workspace: LocalWorkspace, message: str, run: Runner, changed: Mapping[str, SourceFile]
-) -> Committed:
+def commit(workspace: LocalWorkspace, message: str, run: Runner) -> Committed:
     """Commit what is staged, as `git commit` does: no review check, the user decides.
-
-    `run` runs Git, which may start hooks. `changed` is what was shown, so the explanations
-    of fully staged files stay linked to the commit.
-    """
+    `run` runs Git, which may start hooks."""
     repo = workspace.repo
     if not message.strip():
         raise CommitError("The message is empty")
     old_head = repo.base()
-    staged, unstaged = repo.index(old_head)
+    staged, _ = repo.index(old_head)
     if not staged:
         raise CommitError("Nothing staged: space in the files stages a file, a stages all")
     tree = _tree(repo)
@@ -162,8 +119,6 @@ def commit(
         raise CommitError(
             "Git did not commit. Nothing was changed." + (f"\n\n{said}" if said else "")
         )
-    whole = [changed[path] for path in staged if path in changed and path not in unstaged]
-    workspace.store.link_commit(head, [b.id for f in whole for b in f.blocks if not b.outdated])
     actual = repo.git("rev-parse", "HEAD^{tree}").decode().strip()
     differs = () if actual == tree else tuple(repo.changed_between(tree, actual))
     return Committed(head, differs, ran.output.strip())

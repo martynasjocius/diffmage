@@ -1,4 +1,4 @@
-"""Reading Git. Only commit.py and pull_request.py write, through `git`."""
+"""Reading Git. Only commit.py writes, through `git`."""
 
 from __future__ import annotations
 

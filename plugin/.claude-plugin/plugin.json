@@ -1,5 +1,5 @@
 {
   "name": "diffmage",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "Explains code changes in diffmage, and reads your marks and what its Map found"
 }

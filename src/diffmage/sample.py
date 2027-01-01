@@ -100,9 +100,6 @@ _CLIENT = _file(
                 what="Lists the methods that are safe to send twice.",
                 why="These are the methods the HTTP standard defines as idempotent. TRACE is "
                 "left out because this client never sends it.",
-                learn="Idempotent means that repeating a request has the same intended effect "
-                "on the server as sending it once. The response may still differ: a second "
-                "DELETE may answer 404.",
             ),
         ),
         _Note(
@@ -142,8 +139,6 @@ _CLIENT = _file(
                 how="The limit grows 0.2, 0.4, 0.8 seconds and never passes MAX_DELAY. The delay "
                 "is anywhere from zero up to it.",
                 why="Without randomness, clients that failed together would also retry together.",
-                learn="This is called exponential backoff with full jitter. Jitter spreads load, "
-                "at the price of some very short delays.",
             ),
         ),
     ),
@@ -319,18 +314,3 @@ class SampleWorkspace(Workspace):
 
 def sample_workspace() -> SampleWorkspace:
     return SampleWorkspace("sample-app", (_CLIENT, _ERRORS, _TESTS, _CONFIG, _SCHEMA))
-
-
-def large_workspace(functions: int = 2_000) -> SampleWorkspace:
-    """A file of five lines per function, for judging speed."""
-    patch = "\n".join(
-        f"+def step_{n}(value: int) -> int:\n+    if value > {n}:\n"
-        f'+        return value - {n}  # "step"\n+    return value\n '
-        for n in range(functions)
-    )
-    note = Explanation("Subtracts a fixed step from larger values.", "Returns small values as is.")
-    plain = _file("src/large.py", "A very large file", patch)
-    blocks = tuple(Block(n * 5, n * 5 + 3, note, n) for n in range(functions))
-    return SampleWorkspace(
-        "large-app", (SourceFile(plain.path, plain.summary, plain.lines, blocks),)
-    )

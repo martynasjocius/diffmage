@@ -104,17 +104,17 @@ class FilePanel(Vertical):
             self.paths = paths
             self.stage = stage
 
-    def __init__(self, snapshot: Snapshot, current: str, all_files: bool) -> None:
+    def __init__(self, snapshot: Snapshot, current: str) -> None:
         super().__init__()
         self._snapshot = snapshot
         self._progress: dict[str, str] = {}
         self._finished: frozenset[str] = frozenset()  # Every change reviewed
         self._current = current
-        self.all_files = all_files
+        self.all_files = False
         self._filter = ""
         self._folders: dict[str, TreeNode[str]] = {}
         self._expanded: set[str] = set()
-        self.has_tabs = False  # Set by the app where it can compare a branch: not for a PR
+        self.has_tabs = False  # Set by the app where it can compare a branch
 
     def compose(self) -> ComposeResult:
         yield FindInput(placeholder="Find", classes="find")

@@ -48,7 +48,6 @@ from diffmage.overlays import (
     CompareOverlay,
     MarkDialog,
     MarksOverlay,
-    ScanOverlay,
     TextOverlay,
     Working,
 )
@@ -168,14 +167,12 @@ class DiffmageApp(GitActions):
     BINDINGS: ClassVar[list[BindingType]] = [
         Binding("q", "quit", show=False, id="quit"),
         Binding("escape", "unwind", show=False, id="back"),
-        Binding("K", "learn", show=False, id="learn"),
         Binding("m", "mark", show=False, id="mark"),
         Binding("M", "marks", show=False, id="marks"),
         Binding("y", "copy", show=False, id="copy"),
         Binding("slash", "search", show=False, id="search"),
         Binding("b", "files", show=False, id="files"),
         Binding("tab", "switch_pane", show=False, id="panel", priority=True),
-        Binding("s", "scan", show=False, id="scan"),
         Binding("question_mark", "help", show=False, id="help"),
         Binding("e", "edit", show=False, id="edit"),
         Binding("r", "refresh", show=False, id="refresh"),
@@ -190,16 +187,12 @@ class DiffmageApp(GitActions):
         Binding("2", "show_map", show=False, id="map"),
     ]
 
-    def __init__(
-        self, workspace: Workspace, settings: Config | None = None, browse: bool = False
-    ) -> None:
+    def __init__(self, workspace: Workspace, settings: Config | None = None) -> None:
         super().__init__()
         settings = settings or Config()
         self.theme = "ansi-dark"  # Draw with the terminal's own colours.
         self.set_keymap(settings.keys)
         self._workspace = workspace
-        self._browse = browse
-        self._note_color = settings.view.color
         self._default_fold = Fold(settings.view.comments)
         self._drafts: dict[tuple[str, int, int], str] = {}
         self._commit_draft = ""  # One's own message, kept when the dialog was cancelled
@@ -225,7 +218,7 @@ class DiffmageApp(GitActions):
         file, line = self._first_file()
         self._reader = CodeView(file, workspace, settings.view, line)
         self._reader.add_class("pane")
-        self._panel = FilePanel(self._snapshot, file.path, browse)  # Changed files, even if none
+        self._panel = FilePanel(self._snapshot, file.path)  # Changed files, even if none
         self._panel.add_class("pane")
         self._panel.has_tabs = self._local is not None
         self._in_panel = True  # Starts on the files, to choose what to read.
@@ -240,21 +233,17 @@ class DiffmageApp(GitActions):
     def _first_file(self) -> tuple[SourceFile, int]:
         """Where the reader was last time if that file is still changed, else the first change.
 
-        An unchanged file is not a place worth returning to, unless browsing. With nothing changed
-        the pane says so, rather than opening the last file read, which looked like a random one.
+        An unchanged file is not a place worth returning to. With nothing changed the pane says
+        so, rather than opening the last file read, which looked like a random one.
         """
         changed = self._snapshot.changed
         place = self._workspace.place()
-        if place is not None and place[0] in self._snapshot.paths:
-            path, line = place
-            if self._browse or path in changed:
-                return changed.get(path) or self._workspace.file(path), line
+        if place is not None and place[0] in changed:
+            return changed[place[0]], place[1]
         for file in changed.values():
             return file, first_change(file)
         if not self._snapshot.paths:
             return SourceFile("", "This repository has no files", ()), 0
-        if self._browse:
-            return self._workspace.file(self._snapshot.paths[0]), 0
         return NO_CHANGES, 0
 
     def compose(self) -> ComposeResult:
@@ -349,7 +338,7 @@ class DiffmageApp(GitActions):
         self._focus_pane(panel=self._in_panel)
 
     def _load_map(self) -> None:
-        """The working tree when there is one, else what is compared, such as a pull request."""
+        """The working tree, or the invented files of the sample."""
         try:
             paths, read = self._map_source()
         except GitError as error:
@@ -415,12 +404,12 @@ class DiffmageApp(GitActions):
         self.push_screen(ConfirmTests(plan, local.repo.root), chosen)
 
     def action_switch_pane(self) -> None:
-        if isinstance(self.screen, MarkDialog):
-            self.screen.cycle_tag()
-        elif len(self.screen_stack) == 1 and self._on_map:
+        if len(self.screen_stack) > 1:
+            return  # Not under an overlay
+        if self._on_map:
             self._map.in_sidebar = not self._map.in_sidebar
             self._focus_pane(panel=False)
-        elif len(self.screen_stack) == 1:  # Not under an overlay
+        else:
             self._focus_pane(panel=not self._in_panel)
 
     def action_files(self) -> None:
@@ -734,7 +723,7 @@ class DiffmageApp(GitActions):
     def action_compare(self) -> None:
         local = self._local
         if local is None:
-            self._say("Comparing works in a working tree, not in a pull request or commit")
+            self._say("Comparing needs a repository")
             return
         current = "branch" if isinstance(self._workspace, BranchWorkspace) else "local"
         choices: list[tuple[str, Text]] = []
@@ -769,7 +758,7 @@ class DiffmageApp(GitActions):
         local = self._local
         if local is None or len(self.screen_stack) > 1:
             if local is None:
-                self._say("Comparing works in a working tree, not in a pull request or commit")
+                self._say("Comparing needs a repository")
             return
         if isinstance(self._workspace, BranchWorkspace):
             self._switch(local)
@@ -845,16 +834,6 @@ class DiffmageApp(GitActions):
 
         self.push_screen(MarksOverlay(self._workspace.all_marks()), go)
 
-    def action_scan(self) -> None:
-        def go(target: tuple[str, int] | None) -> None:
-            if target is not None:
-                self._open_path(*target)
-
-        current = (self._reader.file.path, self._reader.line)
-        self.push_screen(
-            ScanOverlay(self._snapshot, self._workspace, current, self._note_color), go
-        )
-
     def on_marks_overlay_copy_requested(self, event: MarksOverlay.CopyRequested) -> None:
         self.copy_to_clipboard(event.text)
         self._say("Marks copied")
@@ -862,14 +841,6 @@ class DiffmageApp(GitActions):
     def on_marks_overlay_clear_requested(self, event: MarksOverlay.ClearRequested) -> None:
         self._workspace.delete_mark(event.mark)
         self._marks_changed(event.mark.path, 0 if event.mark.old_code else -1)  # Not counted
-
-    def action_learn(self) -> None:
-        block = self._reader.current_block
-        learn = "" if block is None else block.explanation.learn
-        if learn:
-            self.push_screen(TextOverlay("Learn", Text(sanitize(learn))))
-        else:
-            self._say('Nothing to learn here. Agents write it with detail = "deep".')
 
     def action_help(self) -> None:
         self.push_screen(TextOverlay("", help_keys(HELP), [credits_text(star) for star in STARS]))

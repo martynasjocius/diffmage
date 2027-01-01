@@ -1,6 +1,5 @@
-"""The agent's side of diffmage, over MCP. Agents can explain code, read marks and the Map's
-findings, and propose commit messages. They cannot set reviewed state, clear marks, change code or
-commit with it."""
+"""The agent's side of diffmage, over MCP. Agents can explain code, and read marks and the Map's
+findings. They cannot set reviewed state, clear marks, change code or commit with it."""
 
 from __future__ import annotations
 
@@ -10,24 +9,22 @@ import sqlite3
 import time
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 
 from mcp.server import MCPServer
 from mcp.server.mcpserver import Context
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import BaseModel, Field
 
-from diffmage import commit, config, hooks, map_findings, transcript
+from diffmage import config, hooks, map_findings, transcript
 from diffmage.anchors import Anchor
 from diffmage.git import GitError, Repo
 from diffmage.layout import visible_lines
 from diffmage.map_data import Limits
 from diffmage.model import Block, Explanation, LineKind, Mark, SourceFile
-from diffmage.pull_request import open_fetched
 from diffmage.store import Session, Store
 from diffmage.workspace import (
     LocalWorkspace,
-    RepoWorkspace,
     anchor_for,
     change_digest,
     side_of,
@@ -56,16 +53,13 @@ class ExplanationInput(BaseModel):
     why: str = Field(
         default="",
         description="The real reason or constraint, and rejected alternatives. Leave empty if "
-        "it is not known from this session; never invent one. Not for unchanged code or a PR.",
-    )
-    learn: str = Field(
-        default="", description="A concept worth knowing, only when asked for in how_to_write."
+        "it is not known from this session; never invent one. Not for unchanged code.",
     )
 
 
 STARTED = time.time()
 # Failures with a message meant for the agent. The SDK passes on only a ToolError's text.
-EXPECTED = (ValueError, GitError, config.ConfigError, commit.CommitError, sqlite3.Error, OSError)
+EXPECTED = (ValueError, GitError, config.ConfigError, sqlite3.Error, OSError)
 
 
 def is_outdated() -> bool:
@@ -105,8 +99,6 @@ def build() -> MCPServer:
         put_explanations,
         get_marks,
         set_mark_handled,
-        get_commit,
-        propose_messages,
         get_map,
     )
     for tool in tools:
@@ -163,11 +155,6 @@ def _reached(session_id: str) -> list[tuple[LocalWorkspace, str]]:
     return found
 
 
-def _workspace(pull_request: int | None) -> RepoWorkspace:
-    local = open_workspace()
-    return local if pull_request is None else open_fetched(local.repo, local.store, pull_request)
-
-
 def _codex_thread(context: Context[Any, Any]) -> str:
     """Codex names its thread with every call. Claude does not; its hook does that."""
     meta: dict[str, Any] = dict(context.request_context.meta or {})
@@ -206,27 +193,20 @@ def deactivate(context: Context[Any, Any]) -> str:
     return "diffmage is off for this session."
 
 
-def get_change(
-    paths: list[str] | None = None,
-    pull_request: int | None = None,
-    session_id: str = "",
-) -> dict[str, Any]:
+def get_change(paths: list[str] | None = None, session_id: str = "") -> dict[str, Any]:
     """Code with line numbers, what is unexplained, and how to write explanations.
 
     Code far from a change is folded into "… N unchanged lines"; read the file for more.
     Without paths: every changed file. With paths: those files, changed or not. An absolute
     path may be in another repository you edited files in during this session (needs session_id).
-    pull_request: instead of local changes, that pull request. The user must have opened it.
     session_id: adds what the user said in this session, in case it is no longer in your context.
     """
-    workspace = _workspace(pull_request)
+    workspace = open_workspace()
     files: list[tuple[str, SourceFile]] = []
-    if paths and pull_request is None:
+    if paths:
         for path in paths:
             located, relative = _located(path, session_id)
             files.append((path, located.file(relative)))
-    elif paths:
-        files = [(path, workspace.file(path)) for path in paths]
     else:
         files = [(file.path, file) for file in workspace.scan().changed.values()]
     shown: list[dict[str, Any]] = []
@@ -240,11 +220,11 @@ def get_change(
         else:
             shown.append(entry)
     result: dict[str, Any] = {
-        "how_to_write": guidance(config.load(workspace.store.folder).explain, pull_request),
+        "how_to_write": guidance(config.load(workspace.store.folder).explain),
         "files": shown,
         "ask_again_with_these_paths": omitted,
     }
-    if session_id and pull_request is None:
+    if session_id:
         session = _active(workspace.store, session_id)
         result["user_said"] = transcript.recent_chat(transcript.read(session.transcript))
     return result
@@ -252,29 +232,18 @@ def get_change(
 
 _DETAIL = {
     "brief": "Write only `what`.",
-    "normal": "Write `what`, `how` and `why`. Leave `learn` empty.",
-    "deep": "Write `what`, `how` and `why`, and `learn` where a concept is worth knowing.",
-}
-_GRANULARITY = {
-    "function": "One explanation per function, class or section.",
-    "block": "One explanation per function, and a separate one for each important branch, loop "
-    "or group of constants inside it, on its own lines.",
-    "fine": "One explanation per function, and a separate one for every branch and loop inside it.",
-}
-_SCOPE = {
-    "changed": "Explain changed code only, unless the user named the files.",
-    "context": "Also explain unchanged code that a reader needs to follow the change.",
+    "normal": "Write `what`, `how` and `why`.",
 }
 
 
-def guidance(explain: config.Explain, pull_request: int | None = None) -> list[str]:
-    """The user's settings, in words an agent can follow."""
-    rules = [
-        _GRANULARITY[explain.granularity],
-        _SCOPE[explain.scope],
+def guidance(explain: config.Explain) -> list[str]:
+    """How to write, with the user's choice of detail, in words an agent can follow."""
+    return [
+        "One explanation per function, and a separate one for each important branch, loop or "
+        "group of constants inside it, on its own lines.",
+        "Explain changed code only, unless the user named the files.",
         _DETAIL[explain.detail],
-        f"At most {explain.what_lines} line(s) of 60 characters for `what`, {explain.how_lines} "
-        f"for `how` and {explain.why_lines} for `why`.",
+        "At most 1 line of 60 characters for `what`, 3 for `how` and 3 for `why`.",
         "`what` says what the code does. Any reason, rule or rejected alternative belongs in "
         "`why`, including one the user gave in the chat.",
         "Leave `why` empty only if no reason is known from this session. Never invent one.",
@@ -283,9 +252,6 @@ def guidance(explain: config.Explain, pull_request: int | None = None) -> list[s
         "When a block replaces deleted lines just above it, start it at the first of them: "
         '"start": "old N". Only then; deleted lines that are not replaced stay out.',
     ]
-    if pull_request is not None:
-        rules.append("This is a pull request: leave `why` empty, always.")
-    return rules
 
 
 def _describe(file: SourceFile) -> dict[str, Any]:
@@ -329,17 +295,13 @@ def put_explanations(
     summary: str,
     explanations: list[ExplanationInput],
     change_summary: str = "",
-    pull_request: int | None = None,
 ) -> str:
     """Save explanations for one file. An explanation of the same lines is replaced.
 
     version: from get_change. summary: this file's role in the change, in a few words.
     change_summary: the whole change in one sentence, with the last file.
     """
-    workspace: RepoWorkspace = _workspace(pull_request)
-    relative = path
-    if pull_request is None:
-        workspace, relative = _located(path, session_id)
+    workspace, relative = _located(path, session_id)
     _active(workspace.store, session_id)
     file = workspace.file(relative)
     new = side_of(file, "new")
@@ -351,10 +313,9 @@ def put_explanations(
         start, end = _range(file, item)
         lines = file.lines[start : end + 1]
         is_changed = any(line.kind is not LineKind.CONTEXT for line in lines)
-        if item.why.strip() and (pull_request is not None or not is_changed):
-            where = "in a pull request" if pull_request is not None else "unchanged"
-            raise ValueError(f"Lines {item.start}-{item.end} are {where}: leave why empty")
-        note = Explanation(item.what, item.how, item.why, item.learn)
+        if item.why.strip() and not is_changed:
+            raise ValueError(f"Lines {item.start}-{item.end} are unchanged: leave why empty")
+        note = Explanation(item.what, item.how, item.why)
         items.append((anchor_for(file, start, end), note))
         replaced |= {b.id for b in file.blocks if _is_replaced(file, b, start, end)}
     workspace.store.put_explanations(relative, session_id, items, sorted(replaced))
@@ -406,25 +367,15 @@ def _is_replaced(file: SourceFile, block: Block, start: int, end: int) -> bool:
     return (block.start, block.end) == (start, end) or widened or (block.outdated and overlaps)
 
 
-def get_marks(
-    path_prefix: str = "",
-    made_in: Literal["any", "local", "pr"] = "any",
-    pull_request: int | None = None,
-    session_id: str = "",
-) -> dict[str, Any]:
+def get_marks(path_prefix: str = "", session_id: str = "") -> dict[str, Any]:
     """The user's marks: places they want to discuss, with their comments.
 
     A mark is a question or concern. Answer or suggest; change code only if the user asks.
-    path_prefix: limit to a file or folder. made_in: limit to local code or pull requests.
-    pull_request: find the marks in that pull request's code, and only those made there.
+    path_prefix: limit to a file or folder.
     session_id: also the marks in every other repository you edited in this session; their
     paths are absolute. `searched` names the repositories the marks come from.
     """
-    places: list[tuple[RepoWorkspace, str]]
-    if pull_request is None:
-        places = list(_reached(session_id))
-    else:
-        places = [(_workspace(pull_request), "")]
+    places = _reached(session_id)
     prefix = path_prefix.rstrip("/")
     result: list[dict[str, Any]] = []
     for workspace, root in places:
@@ -432,16 +383,12 @@ def get_marks(
             path = root + mark.path
             if prefix and path != prefix and not path.startswith(f"{prefix}/"):
                 continue
-            if pull_request is not None and mark.scope != workspace.scope:
-                continue
-            if made_in != "any" and mark.scope.split(":")[0] != made_in:
-                continue
             result.append(_mark_entry(workspace, mark, path))
     answer: dict[str, Any] = {
         "marks": result,
         "searched": [str(workspace.repo.root) for workspace, _ in places],
     }
-    if pull_request is None and len(places) == 1:
+    if len(places) == 1:
         answer["note"] = (
             "Only the repository this session started in. With your diffmage session_id, "
             "and diffmage active, the marks of every repository you edited are included."
@@ -452,7 +399,7 @@ def get_marks(
     return answer
 
 
-def _mark_entry(workspace: RepoWorkspace, mark: Mark, path: str) -> dict[str, Any]:
+def _mark_entry(workspace: LocalWorkspace, mark: Mark, path: str) -> dict[str, Any]:
     """A mark as the agent gets it: with the code it is on, as it was when marked if it moved."""
     code = mark.old_code
     if not code and not mark.whole_file:
@@ -478,51 +425,6 @@ def set_mark_handled(mark_id: int, path: str = "", session_id: str = "") -> str:
     if not workspace.store.set_handled(mark_id):
         raise ValueError("No such mark")
     return "Labelled as handled. The user still has to clear it."
-
-
-def get_commit() -> dict[str, Any]:
-    """What the user has reviewed and may commit next, for proposing commit messages."""
-    workspace = open_workspace()
-    files = commit.ready_files(commit.candidates(workspace, workspace.scan().changed))
-    recent = (
-        workspace.repo.git("log", "-8", "--format=%s", workspace.repo.base())
-        if (commit.has_commits(workspace.repo))
-        else b""
-    )
-    return {
-        "fingerprint": commit.fingerprint(files),
-        "recent_messages_for_style": recent.decode("utf-8", "replace").splitlines(),
-        "files": [
-            {
-                "path": path,
-                "summary": file.summary,
-                "diff": "\n".join(x.kind.value + x.text for x in file.lines if x.is_change)[
-                    : MAX_OUTPUT // max(len(files), 1)
-                ],
-            }
-            for path, file in files.items()
-        ],
-    }
-
-
-def propose_messages(fingerprint: str, messages: list[str]) -> str:
-    """Propose 3 to 5 different commit messages for what get_commit returned.
-
-    Describe the change. Never quote the chat, mention diffmage, or add trailers.
-    """
-    workspace = open_workspace()
-    cleaned = [message.strip() for message in messages if message.strip()]
-    if not 3 <= len(cleaned) <= 5:
-        raise ValueError("Propose 3 to 5 messages")
-    files = commit.ready_files(commit.candidates(workspace, workspace.scan().changed))
-    if not files:
-        raise ValueError(
-            "The user has not reviewed a whole file yet, so there is nothing to commit"
-        )
-    if commit.fingerprint(files) != fingerprint:
-        raise ValueError("The change is different now. Call get_commit again.")
-    workspace.store.propose(workspace.repo.root, fingerprint, cleaned)
-    return "Proposed. The user chooses in diffmage."
 
 
 def get_map(path_prefix: str = "") -> dict[str, Any]:

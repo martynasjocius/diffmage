@@ -110,7 +110,7 @@ def note_lines(
     note: Explanation, width: int, fold: Fold, outdated: bool = False, asks_why: bool = True
 ) -> tuple[str, ...]:
     """The text of an explanation, wrapped to `width`. Without a reason it says "Reason unknown.",
-    but only where one could have been given (`asks_why`): not for unchanged code or a PR."""
+    but only where one could have been given (`asks_why`): not for unchanged code."""
     if fold is Fold.HIDDEN:
         return ()
     stale = "(may be outdated) " if outdated else ""
@@ -168,14 +168,13 @@ def _explanation_rows(
     lead: str,
     code_width: int,
     fold: Fold,
-    asks_why: bool,
     after_code: bool,
 ) -> list[Row]:
     """A block's explanation above its code, indented as the code is. Unfolded, after code, it
     has a blank row before it, and the date it was written as its own last line."""
     room = code_width - cell_len(lead)
     changed = any(file.lines[j].is_change for j in range(block.start, block.end + 1))
-    notes = note_lines(block.explanation, room, fold, block.outdated, asks_why and changed)
+    notes = note_lines(block.explanation, room, fold, block.outdated, changed)
     rows: list[Row] = []
     if fold is Fold.FULL and notes and after_code:
         rows.append(SpaceRow())
@@ -194,10 +193,8 @@ def build_rows(
     folds: Mapping[int, Fold],
     changes_only: bool = False,
     wrap: bool = True,
-    asks_why: bool = True,
 ) -> list[Row]:
-    """Lay out a whole file for a view that is `width` cells wide. `asks_why`: whether agents
-    may give reasons here, as they may not in a pull request."""
+    """Lay out a whole file for a view that is `width` cells wide."""
     code_width = max(width - GUTTER_WIDTH, 2)
     blocks_at, marks_at = _by_line(file, marks)
     shown = visible_lines(file, changes_only)
@@ -222,9 +219,7 @@ def build_rows(
             fold = folds.get(block.id, default_fold)
             after_code = bool(rows) and not isinstance(rows[-1], NoteRow)
             lead = " " * indent
-            rows.extend(
-                _explanation_rows(file, index, block, lead, code_width, fold, asks_why, after_code)
-            )
+            rows.extend(_explanation_rows(file, index, block, lead, code_width, fold, after_code))
         parts = split_code(text, code_width) if wrap else [(0, len(text))]
         rows.extend(CodeRow(i, start, end) for start, end in parts)
         for mark in marks_at[i]:

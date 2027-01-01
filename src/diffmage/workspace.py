@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import os
 from abc import ABC, abstractmethod
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
@@ -52,12 +51,6 @@ class Workspace(ABC):
     name: str = ""
     scope: str = "local"
     root: Path | None = None  # Set when files can be edited here.
-
-    @property
-    def asks_why(self) -> bool:
-        """Whether an agent may give a reason here. In a pull request it may not, so a missing
-        reason there says nothing."""
-        return not self.scope.startswith("pr:")
 
     @abstractmethod
     def token(self) -> str: ...
@@ -139,7 +132,7 @@ def shown_range(file: SourceFile, side: Side, anchor: Anchor, found: Found) -> t
 
 
 class RepoWorkspace(Workspace):
-    """What local changes, pull requests and commits have in common."""
+    """What local changes and a branch have in common."""
 
     def __init__(self, repo: Repo, store: Store) -> None:
         self.repo = repo
@@ -160,7 +153,8 @@ class RepoWorkspace(Workspace):
     @abstractmethod
     def _lines(self, path: str, status: str | None) -> list[Line]: ...
 
-    def _allows(self, explanation: int, outdated: bool) -> bool:
+    def _allows(self, outdated: bool) -> bool:
+        """Whether to show an explanation, as the code it was written for may have changed."""
         return True
 
     def _index(self) -> tuple[dict[str, str], dict[str, str]] | None:
@@ -235,7 +229,7 @@ class RepoWorkspace(Workspace):
         blocks: list[Block] = []
         for stored in self.store.explanations(path):
             found = locate(stored.anchor, new.content, new_digest)
-            if found is not None and self._allows(stored.id, found.outdated):
+            if found is not None and self._allows(found.outdated):
                 start, end = shown_range(bare, new, stored.anchor, found)
                 blocks.append(Block(start, end, stored.explanation, stored.id, found.outdated))
         return SourceFile(path, self._file_summary(path, new_digest), bare.lines, tuple(blocks))
@@ -354,59 +348,7 @@ class LocalWorkspace(RepoWorkspace):
         ]
 
 
-class RevisionWorkspace(RepoWorkspace):
-    """The change between two commits: a pull request, or one commit."""
-
-    def __init__(
-        self,
-        repo: Repo,
-        store: Store,
-        base: str,
-        head: str,
-        scope: str,
-        name: str,
-        only: frozenset[int] | None = None,
-    ) -> None:
-        super().__init__(repo, store)
-        self.base, self.head = base, head
-        self.scope, self.name = scope, name
-        self._only = only
-
-    def _allows(self, explanation: int, outdated: bool) -> bool:
-        # An explanation of other code would mislead here, even when marked as outdated.
-        return not outdated and (self._only is None or explanation in self._only)
-
-    def _version(self) -> str:
-        return f"{self.base} {self.head}"
-
-    def _paths(self) -> list[str]:
-        return self.repo.files_at(self.head)
-
-    def _changed(self) -> dict[str, str]:
-        return self.repo.changed_between(self.base, self.head)
-
-    def _lines(self, path: str, status: str | None) -> list[Line]:
-        if status is not None:
-            return self.repo.diff_between(self.base, self.head, path, status)
-        text = self.repo.read_at(self.head, path)
-        return [Line(LineKind.CONTEXT, n, n, t) for n, t in enumerate(text, 1)]
-
-
-def open_commit(repo: Repo, store: Store, revision: str) -> RevisionWorkspace:
-    """One commit, with the explanations it was made with."""
-    if revision.startswith("-"):
-        raise ValueError("Not a commit")
-    head = repo.git("rev-parse", "--verify", f"{revision}^{{commit}}").decode().strip()
-    parents = repo.git("rev-list", "--parents", "-n", "1", head).decode().split()[1:]
-    base = parents[0] if parents else repo.git("hash-object", "-t", "tree", os.devnull).decode()
-    title = repo.git("log", "-1", "--format=%h %s", head).decode("utf-8", "replace").strip()
-    linked = store.linked(head)
-    return RevisionWorkspace(
-        repo, store, base.strip(), head, f"commit:{head}", title, linked or None
-    )
-
-
-class BranchWorkspace(RevisionWorkspace):
+class BranchWorkspace(RepoWorkspace):
     """The current branch since it left its base: what merging it would bring, as GitHub shows a
     pull request. Committed code only, so the page holds still while an agent keeps working; the
     files pane says how many local changes are left out.
@@ -419,9 +361,11 @@ class BranchWorkspace(RevisionWorkspace):
     def __init__(self, repo: Repo, store: Store, base: str) -> None:
         if repo.commit_of(base) is None:
             raise ValueError(f"No branch or commit named {base}")
-        self.base_ref = base
+        super().__init__(repo, store)
+        self.name = repo.root.name
         self.root = repo.root  # e opens the file in the working tree, which may differ
-        super().__init__(repo, store, "", "", "", repo.root.name)
+        self.base_ref = base
+        self.base = self.head = ""
         self._local: tuple[str, ...] = ()
         self._version()
 
@@ -436,11 +380,20 @@ class BranchWorkspace(RevisionWorkspace):
         self._local = tuple(self.repo.changed(self.repo.base()))
         return f"{self.base} {self.head} {self.scope} {self._local}"
 
+    def _allows(self, outdated: bool) -> bool:
+        return not outdated  # One of other code would mislead here, even when marked as such
+
     def _paths(self) -> list[str]:
         return self.repo.files_at(self.head) if self.head else []
 
     def _changed(self) -> dict[str, str]:
         return self.repo.changed_between(self.base, self.head) if self.head else {}
+
+    def _lines(self, path: str, status: str | None) -> list[Line]:
+        if status is not None:
+            return self.repo.diff_between(self.base, self.head, path, status)
+        text = self.repo.read_at(self.head, path)
+        return [Line(LineKind.CONTEXT, n, n, t) for n, t in enumerate(text, 1)]
 
     def _tracking(self) -> Tracking:
         return self.repo.tracking()
