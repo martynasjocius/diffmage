@@ -103,7 +103,18 @@ def fingerprint(files: Mapping[str, SourceFile]) -> str:
 
 def stage(repo: Repo, paths: Sequence[str]) -> None:
     """Stage whole files, as `git add` does, deletions included. Only on the user's key press."""
-    repo.git("add", "--all", "--", *_literal(paths), writes=True)
+    # Where a link replaced a folder, `git add` refuses the files that were in the folder. They
+    # are gone, so they leave the index; --force only matters if they were staged with edits.
+    gone = {path for path in paths if _is_beyond_link(repo.root, path)}
+    if gone:
+        remove = ("rm", "--cached", "--force", "--quiet", "--ignore-unmatch")
+        repo.git(*remove, "--", *_literal(sorted(gone)), writes=True)
+    if rest := [path for path in paths if path not in gone]:
+        repo.git("add", "--all", "--", *_literal(rest), writes=True)
+
+
+def _is_beyond_link(root: Path, path: str) -> bool:
+    return any((root / parent).is_symlink() for parent in Path(path).parents[:-1])
 
 
 def unstage(repo: Repo, paths: Sequence[str]) -> None:

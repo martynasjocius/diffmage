@@ -1,5 +1,6 @@
 """Committing what is staged, pushing, and reading commits and pull requests."""
 
+import shutil
 import subprocess
 import sys
 import threading
@@ -93,6 +94,34 @@ def test_deleting_a_file(workspace: LocalWorkspace, root: Path, git: Git, base: 
     git("rm", "-q", "a.py")
     commit_staged(workspace, root)
     assert out(root, "ls-files") == "b.py"
+
+
+@pytest.mark.parametrize("edited_first", [False, True])
+def test_staging_a_folder_replaced_by_a_link(
+    workspace: LocalWorkspace, root: Path, git: Git, base: None, edited_first: bool
+) -> None:
+    """`git add` refuses the old path: it is "beyond a symbolic link"."""
+    for folder in ("old", "shared"):
+        (root / folder / "deep").mkdir(parents=True)
+        (root / folder / "deep/c*.py").write_text(f"{folder}\n")
+    git("add", "-A")
+    git("commit", "-qm", "folders")
+    if edited_first:  # Then the index differs from both the commit and the link's target
+        (root / "old/deep/c*.py").write_text("staged\n")
+        git("add", "-A")
+    shutil.rmtree(root / "old")
+    (root / "old").symlink_to("shared")
+    (root / "a.py").unlink()
+    (root / "b.py").write_text("new\n")
+
+    unstaged = list(workspace.scan().unstaged)
+    assert "old/deep/c*.py" in unstaged
+    commit.stage(workspace.repo, unstaged)
+    assert not workspace.scan().unstaged
+    commit_staged(workspace, root)
+    assert out(root, "ls-files") == "b.py\nold\nshared/deep/c*.py"
+    assert (root / "shared/deep/c*.py").read_text() == "shared\n"
+    assert out(root, "status", "--porcelain") == ""
 
 
 def test_first_commit(workspace: LocalWorkspace, root: Path, git: Git) -> None:
