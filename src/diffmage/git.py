@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import os
 import re
+import stat
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -106,7 +107,7 @@ class Repo:
 
     def changed(self, base: str) -> dict[str, str]:
         """Path to status letter, for every local change."""
-        result = self._name_status(base)
+        result = self._in_working_tree(base)
         for path in split(self.git("ls-files", "-z", "--others", "--exclude-standard")):
             result[path] = "A"
         return dict(sorted(result.items()))
@@ -120,13 +121,41 @@ class Repo:
         )
         return dict(zip(fields[1::2], fields[::2], strict=True))
 
+    def _in_working_tree(self, *base: str) -> dict[str, str]:
+        """What differs from a commit, or from the index when none is given."""
+        found = self._name_status(*base)
+        for path in [p for p, status in found.items() if status == "M" and self._is_empty(p)]:
+            if self._is_same(path, *base):
+                del found[path]
+        return found
+
+    def _is_empty(self, path: str) -> bool:
+        try:
+            found = (self.root / path).lstat()
+        except OSError:
+            return False
+        return stat.S_ISREG(found.st_mode) and not found.st_size
+
+    def _is_same(self, path: str, *base: str) -> bool:
+        """`git diff` skips filters for an empty file. With one such as git-crypt's, which turns
+        nothing into something, it then reports a change that is not there, for ever."""
+        raw = self.git(
+            *("diff", "--no-ext-diff", "--no-renames", "--raw", "--no-abbrev", "-z"),
+            *(*base, "--", f":(top,literal){path}"),
+        )
+        if not raw:
+            return True
+        old_mode, new_mode, old_id = raw.decode("utf-8", "surrogateescape").split()[:3]
+        new_id = self.git("hash-object", f"--path={path}", "--", path).decode().strip()
+        return (old_mode.removeprefix(":"), old_id) == (new_mode, new_id)
+
     def index(self, base: str) -> tuple[dict[str, str], dict[str, str]]:
         """Path to status letter: what is staged, and what is not. Untracked files are "?".
 
         A file staged and then edited again is in both.
         """
         staged = dict(sorted(self._name_status("--cached", base).items()))
-        unstaged = self._name_status()  # The index against the working tree
+        unstaged = self._in_working_tree()  # The index against the working tree
         for path in split(self.git("ls-files", "-z", "--others", "--exclude-standard")):
             unstaged[path] = "?"
         return staged, dict(sorted(unstaged.items()))

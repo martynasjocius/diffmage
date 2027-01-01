@@ -88,6 +88,25 @@ def test_what_is_not_shown(workspace: LocalWorkspace, root: Path, git: Git, tmp_
         assert scan.changed[name].summary.startswith("Not shown")
 
 
+def test_empty_files_behind_a_filter(workspace: LocalWorkspace, root: Path, git: Git) -> None:
+    """With a filter such as git-crypt's, `git diff` calls every empty file changed."""
+    git("config", "filter.crypt.clean", "echo secret; cat")
+    git("config", "filter.crypt.smudge", "tail -n +2")
+    (root / ".gitattributes").write_text("*.txt filter=crypt\n")
+    for name in ("same.txt", "mode.txt", "žąsis *.txt"):
+        (root / name).touch()
+    commit(git, root, "was full\n", "emptied.txt")
+    assert dict(workspace.scan().changed) == {}
+    assert dict(workspace.scan().unstaged) == {}
+
+    (root / "emptied.txt").write_text("")
+    (root / "mode.txt").chmod(0o755)
+    (root / "new.txt").touch()
+    scan = workspace.scan()
+    assert set(scan.changed) == {"emptied.txt", "mode.txt", "new.txt"}
+    assert set(scan.unstaged) == {"emptied.txt", "mode.txt", "new.txt"}
+
+
 def test_deleted_file(workspace: LocalWorkspace, root: Path, git: Git) -> None:
     commit(git, root)
     (root / "a.py").unlink()
