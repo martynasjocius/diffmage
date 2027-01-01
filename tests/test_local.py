@@ -3,6 +3,7 @@
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -12,10 +13,10 @@ import pytest
 from mcp.server.mcpserver.exceptions import ToolError
 from textual.worker import WorkerCancelled
 
-from diffmage import config, hooks, mcp_server
+from diffmage import config, hooks, mcp_server, messages
 from diffmage.app import DiffmageApp
 from diffmage.code_view import CodeView
-from diffmage.git import LineKind, Repo, parse_patch
+from diffmage.git import LineKind, NotReadable, Repo, parse_patch
 from diffmage.mcp_server import ExplanationInput
 from diffmage.store import Store, data_home
 from diffmage.workspace import LocalWorkspace
@@ -123,6 +124,106 @@ def test_reading_does_not_run_repository_programs(
     (root / "a.py").write_text("changed\n")
     workspace.scan()
     assert not (root / "pwned").exists()
+
+
+@pytest.fixture
+def encrypted(root: Path, git: Git) -> None:
+    """A repository unlocked with git-crypt: readable files, encrypted in Git."""
+    if not shutil.which("git-crypt"):
+        pytest.skip("needs git-crypt")
+    subprocess.run(["git-crypt", "init"], cwd=root, check=True, capture_output=True)
+    (root / ".gitattributes").write_text(
+        "* filter=git-crypt diff=git-crypt\n.gitattributes !filter !diff\n"
+    )
+
+
+def test_git_crypt_files_are_shown(
+    workspace: LocalWorkspace, root: Path, git: Git, encrypted: None
+) -> None:
+    for name in ("žąsis *.md", "gone.md", "binary"):
+        (root / name).write_bytes(b"\0\1" if name == "binary" else b"one\ntwo\n")
+    commit(git, root, "one\ntwo\n")
+    old = workspace.repo.base()
+    (root / "a.py").write_text("one\n2\n")
+    (root / "žąsis *.md").write_text("one\n2\n")
+    (root / "gone.md").unlink()
+    (root / "binary").write_bytes(b"\0\2")
+    (root / "staged.md").write_text("new\n")
+    git("add", "staged.md")
+    assert shown(workspace) == shown(workspace, "žąsis *.md") == [" one", "-two", "+2"]
+    assert shown(workspace, "gone.md") == ["-one", "-two"]
+    assert shown(workspace, "staged.md") == ["+new"]
+    assert workspace.file("binary").summary == "Not shown: Binary file"
+
+    git("add", "-A")
+    git("commit", "-qm", "y")
+    repo, new = workspace.repo, workspace.repo.base()
+    lines = repo.diff_between(old, new, "žąsis *.md", "M")
+    assert [x.kind.value + x.text for x in lines] == [" one", "-two", "+2"]
+    assert repo.read_at(old, "žąsis *.md") == ["one", "two"]
+    with pytest.raises(NotReadable, match="Binary"):
+        repo.read_at(new, "binary")
+
+
+def test_short_git_crypt_files_lose_nothing(
+    workspace: LocalWorkspace, root: Path, git: Git, encrypted: None
+) -> None:
+    """git-crypt prints nothing for plain files of up to 22 bytes."""
+    sizes = (1, 9, 10, 11, 21, 22, 23, 24)
+    for size in sizes:
+        (root / f"-{size}.md").write_text("a" * size)
+    commit(git, root)
+    first = workspace.repo.base()
+    for size in sizes:
+        (root / f"-{size}.md").write_text("b" * size)
+        assert shown(workspace, f"-{size}.md") == ["-" + "a" * size, "+" + "b" * size]
+        assert workspace.repo.read_at(first, f"-{size}.md") == ["a" * size]
+    (root / "-9.md").write_text("")
+    assert shown(workspace, "-9.md") == ["-" + "a" * 9]
+
+
+def test_git_crypt_with_a_named_key(
+    workspace: LocalWorkspace, root: Path, git: Git, encrypted: None
+) -> None:
+    subprocess.run(["git-crypt", "init", "-k", "two"], cwd=root, check=True, capture_output=True)
+    (root / ".gitattributes").write_text("*.py filter=git-crypt-two diff=git-crypt-two\n")
+    commit(git, root, "one\n")
+    (root / "a.py").write_text("two\n")
+    assert shown(workspace) == ["-one", "+two"]
+
+
+def test_suggestions_do_not_get_decrypted_text(
+    workspace: LocalWorkspace, root: Path, git: Git, encrypted: None
+) -> None:
+    commit(git, root, "private\n")
+    (root / "a.py").write_text("secret\n")
+    git("add", "-A")
+    diff = messages.staged_diff(workspace.repo)
+    assert "a.py" in diff and "secret" not in diff and "private" not in diff
+
+
+def test_git_crypt_runs_only_itself(
+    workspace: LocalWorkspace, root: Path, git: Git, encrypted: None
+) -> None:
+    commit(git, root)
+    git("config", "diff.git-crypt.textconv", f"touch {root}/pwned; false")
+    git("config", "diff.git-crypt.command", f"touch {root}/pwned; false")
+    (root / "a.py").write_text("changed\n")
+    assert shown(workspace)[-1] == "+changed"
+    attributes = f"* filter=git-crypt diff=git-crypt-x;touch${{IFS}}{root}/pwned\n"
+    (root / ".gitattributes").write_text(attributes)
+    assert workspace.file("a.py").summary == "Not shown: Binary file"
+    assert not (root / "pwned").exists()
+
+
+def test_git_crypt_without_its_key(
+    workspace: LocalWorkspace, root: Path, git: Git, encrypted: None
+) -> None:
+    commit(git, root)
+    first = workspace.repo.base()
+    shutil.rmtree(root / ".git/git-crypt")
+    with pytest.raises(NotReadable, match="Binary"):
+        workspace.repo.read_at(first, "a.py")
 
 
 def test_patch_content_cannot_pose_as_a_header() -> None:

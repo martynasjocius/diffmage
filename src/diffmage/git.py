@@ -15,6 +15,15 @@ from diffmage.model import Line, LineKind
 MAX_BYTES = 1_000_000
 _HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 _SAFE = ("-c", "core.fsmonitor=false", "-c", "core.quotePath=false")
+_ENCRYPTED = b"\0GITCRYPT\0"
+_GIT_CRYPT = re.compile(r"git-crypt(?:-([A-Za-z0-9_-]+))?")  # And the name of its key
+# git-crypt 0.8 prints nothing for plain files of up to 22 bytes, which would hide a change. So it
+# only gets what has its header; the working tree's files, which Git passes here too, do not.
+_DECRYPT = (
+    'f() {{ if [ "$(head -c 10 <"$1" | od -An -tx1 | tr -d " \\n")" = '
+    + _ENCRYPTED.hex()
+    + ' ]; then git-crypt smudge {} <"$1"; else cat <"$1"; fi; }}; f'
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -209,6 +218,9 @@ class Repo:
         if int(self.git("cat-file", "-s", blob)) > MAX_BYTES:
             raise NotReadable("Larger than 1 MB")
         data = self.git("cat-file", "blob", blob)
+        if data.startswith(_ENCRYPTED) and (decrypt := self._git_crypt(path)):
+            with contextlib.suppress(GitError):  # Without the key it stays unreadable
+                data = self.git(*decrypt, "cat-file", "--textconv", f"--path={path}", blob)
         if b"\0" in data:
             raise NotReadable("Binary file")
         return as_lines(data)
@@ -243,24 +255,46 @@ class Repo:
         return bool(self.git("ls-files", "-z", "--cached", "--", f":(top,literal){path}"))
 
     def _patch(self, path: str, *what: str) -> list[Line]:
-        out = self.git(
-            "diff",
-            "--no-ext-diff",
-            "--no-textconv",
-            "--no-color",
-            "--no-renames",
-            "--no-indent-heuristic",
-            "--src-prefix=a/",
-            "--dst-prefix=b/",
-            f"-U{MAX_BYTES}",
-            *what,
-            "--",
-            f":(top,literal){path}",
-        )
+        def diff(textconv: str, *options: str) -> bytes:
+            return self.git(
+                *options,
+                "diff",
+                "--no-ext-diff",
+                textconv,
+                "--no-color",
+                "--no-renames",
+                "--no-indent-heuristic",
+                "--src-prefix=a/",
+                "--dst-prefix=b/",
+                f"-U{MAX_BYTES}",
+                *what,
+                "--",
+                f":(top,literal){path}",
+            )
+
+        out = diff("--no-textconv")
         lines = parse_patch(out)
-        if not lines and b"\nBinary files " in out:
-            raise NotReadable("Binary file")
-        return lines
+        if lines or b"\nBinary files " not in out:
+            return lines
+        if decrypt := self._git_crypt(path):
+            with contextlib.suppress(GitError):  # Without the key it stays unreadable
+                out = diff("--textconv", *decrypt)
+                if b"\0" not in out and b"\nBinary files " not in out:
+                    return parse_patch(out)
+        raise NotReadable("Binary file")
+
+    def _git_crypt(self, path: str) -> tuple[str, ...]:
+        """Options to read a file that git-crypt keeps encrypted in Git, or nothing.
+
+        Git would run whatever program the repository's settings name for this. So the command is
+        given here, and only for files marked as git-crypt's. Git must not store the result.
+        """
+        driver = self.git("check-attr", "-z", "diff", "--", path).split(b"\0")[2].decode()
+        if not (match := _GIT_CRYPT.fullmatch(driver)):
+            return ()
+        command = _DECRYPT.format(f"--key-name={match[1]}" if match[1] else "")
+        settings = (f"diff.{driver}.textconv={command}", f"diff.{driver}.cachetextconv=false")
+        return tuple(x for setting in settings for x in ("-c", setting))
 
     def _bytes(self, path: str) -> bytes:
         full = self.root / path
