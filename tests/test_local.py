@@ -202,6 +202,84 @@ def test_suggestions_do_not_get_decrypted_text(
     assert "a.py" in diff and "secret" not in diff and "private" not in diff
 
 
+def test_suggestions_get_decrypted_text_only_of_code(
+    workspace: LocalWorkspace, root: Path, git: Git, encrypted: None
+) -> None:
+    others = ("a.md", "b.yaml", "c.json", "d.sql", ".env", "no-suffix", "e.unknown")
+    for name in ("deep/tool.py", *others):
+        (root / name).parent.mkdir(exist_ok=True)
+        (root / name).write_text(f"old {name}\n")
+    (root / "binary.py").write_bytes(b"\0\1")
+    commit(git, root)
+    for name in ("deep/tool.py", *others):
+        (root / name).write_text(f"new {name}\n")
+    (root / "binary.py").write_bytes(b"\0\2")
+    (root / "added.SH").write_text('added\nAPI_KEY = "hunter2hunter2"\n')
+    git("add", "-A")
+    (root / "deep/tool.py").write_text("not staged\n")
+    diff = messages.staged_diff(workspace.repo, "code")
+    assert "-old deep/tool.py\n+new deep/tool.py\n" in diff and "+added" in diff
+    assert "not staged" not in diff and "\0" not in diff
+    assert "hunter2" not in diff and "[redacted]" in diff
+    for name in others:
+        assert name in diff and f"old {name}" not in diff and f"new {name}" not in diff
+
+
+@pytest.mark.parametrize("decrypt", ["none", "code"])
+async def test_what_the_app_sends_of_encrypted_files(
+    workspace: LocalWorkspace,
+    root: Path,
+    git: Git,
+    encrypted: None,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    decrypt: str,
+) -> None:
+    commit(git, root, "old\n", "b.md")
+    commit(git, root, "old\n")
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(root))
+    workspace.store.activate("s1", "claude", root, "")
+    for name in ("a.py", "b.md"):
+        (root / name).write_text(f"text of {name}\n")
+        version = mcp_server.get_change([name])["files"][0]["version"]
+        note = ExplanationInput(start=1, end=1, what=f"What {name} does.", why="Because.")
+        mcp_server.put_explanations("s1", name, version, f"Role of {name}", [note], "All of it.")
+    git("add", "-A")
+    sent = tmp_path / "sent"
+    script = tmp_path / "model.py"
+    script.write_text(
+        f"import sys\nopen({str(sent)!r}, 'w').write(sys.stdin.read())\nprint('Hi')\n"
+    )
+    command = f"{sys.executable} {script}"
+    app = DiffmageApp(workspace, config.Config(commit=config.Commit(command, decrypt)))
+    async with app.run_test() as pilot:
+        await pilot.press("c")
+        await pilot.pause()
+        await pilot.press("enter")  # Suggest messages
+        await pilot.pause()
+        await app.workers.wait_for_complete()  # pyright: ignore[reportUnknownMemberType]
+    text = sent.read_text()
+    assert "a.py" in text and "b.md" in text
+    for secret in ("text of b.md", "What b.md", "Role of b.md", "All of it."):
+        assert secret not in text
+    for code in ("text of a.py", "What a.py", "Role of a.py"):
+        assert (code in text) == (decrypt == "code")
+
+
+def test_closed_files_are_the_encrypted_ones_that_may_not_be_read(
+    workspace: LocalWorkspace, root: Path
+) -> None:
+    (root / ".gitattributes").write_text(
+        "in/** filter=git-crypt diff=git-crypt\nkey/** filter=git-crypt-two\nout/** filter=\n"
+    )
+    paths = ["in/a.py", "in/ž b.md", "key/c.md", "out/a.py", "out/b.md"]
+    assert messages.closed(workspace.repo, paths, "none") == {"in/a.py", "in/ž b.md", "key/c.md"}
+    assert messages.closed(workspace.repo, paths, "code") == {"in/ž b.md", "key/c.md"}
+    many = [f"in/{n}.md" for n in range(1001)]
+    assert messages.closed(workspace.repo, many, "code") == set(many)
+    assert messages.closed(workspace.repo, [], "code") == set()
+
+
 def test_git_crypt_runs_only_itself(
     workspace: LocalWorkspace, root: Path, git: Git, encrypted: None
 ) -> None:
@@ -685,11 +763,17 @@ def test_settings(tmp_path: Path) -> None:
     assert config.load().view.comments == "one-line"
     path.write_text("[commit]\nfetch_every = 0\n")
     assert config.load().commit.fetch_every == 0  # Off
+    path.write_text('[commit]\ndecrypt = "code"\n')
+    assert config.load().commit.decrypt == "code"
     path.write_text('[keys]\nsources = "o"\nhelp = "H"\n')
     assert config.load().keys == {"help": "H"}  # A removed action's key is ignored, not an error
     bad_ones = ("[view]\ncolor = 1", "[view]\ncolour = 'red'", "[explain]\nhow_lines = 0", "[x]")
     for bad in (*bad_ones, "[commit]\nfetch_every = -1", "[keys]\nnothing = 'n'"):
         path.write_text(bad)
+        with pytest.raises(config.ConfigError):
+            config.load()
+    for value in ('"all"', '["src"]', "true"):
+        path.write_text(f"[commit]\ndecrypt = {value}\n")
         with pytest.raises(config.ConfigError):
             config.load()
 

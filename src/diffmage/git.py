@@ -7,6 +7,7 @@ import os
 import re
 import stat
 import subprocess
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -282,6 +283,29 @@ class Repo:
                 if b"\0" not in out and b"\nBinary files " not in out:
                     return parse_patch(out)
         raise NotReadable("Binary file")
+
+    def encrypted(self, paths: Sequence[str]) -> set[str]:
+        """Those of the paths that git-crypt keeps encrypted in Git, by either attribute it uses."""
+        result: set[str] = set()
+        for i in range(0, len(paths), 500):  # A command line has a length limit
+            out = self.git("check-attr", "-z", "filter", "diff", "--", *paths[i : i + 500])
+            fields = [os.fsdecode(part) for part in out.split(b"\0")[:-1]]  # A value may be empty
+            for path, value in zip(fields[::3], fields[2::3], strict=True):
+                if value.startswith("git-crypt"):
+                    result.add(path)
+        return result
+
+    def staged_decrypted(self, path: str) -> str:
+        """The staged change of a file that git-crypt encrypts, as text. Empty when it is not such
+        a file, when its key is missing, and when it is binary underneath."""
+        if not (decrypt := self._git_crypt(path)):
+            return ""
+        options = ("--cached", "--no-ext-diff", "--textconv", "--no-color", "--no-renames")
+        try:
+            out = self.git(*decrypt, "diff", *options, "--", f":(top,literal){path}")
+        except GitError:
+            return ""
+        return "" if b"\0" in out or b"\nBinary files " in out else out.decode("utf-8", "replace")
 
     def _git_crypt(self, path: str) -> tuple[str, ...]:
         """Options to read a file that git-crypt keeps encrypted in Git, or nothing.

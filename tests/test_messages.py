@@ -80,6 +80,10 @@ def test_the_reasons_come_from_what_the_session_recorded() -> None:
     assert "Old loop" not in text  # About code that is gone
     assert "other.py" not in text
     assert messages.intent("(may be outdated) Old plan", []) == ""
+    hidden = messages.intent(
+        "Retry safely", [file, SourceFile("b.py", "Role", (), ())], {"client.py"}
+    )
+    assert hidden == "b.py: Role"  # Nothing about an encrypted file, not even in the summary
     many = Block(0, 0, Explanation("y" * messages.MAX_INTENT))
     long = messages.intent("", [SourceFile("a.py", "Long", (), (many,)), file])
     assert long.endswith("(The rest is cut.)")

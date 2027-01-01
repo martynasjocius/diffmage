@@ -90,6 +90,9 @@ In Codex, trust the hooks once with `/hooks`.
 - Agents cannot mark code reviewed, clear marks or commit through *diffmage*.
 - Commit messages are suggested only when you ask. The staged diff, recent commit subjects and recorded explanations
   then go to `claude -p`. Set `suggest = ""` under `[commit]` to turn this off.
+- Of files encrypted with git-crypt, only the names are sent. With `decrypt = "code"`, source code is sent too, with its
+  explanations; documents, data and unknown file types are not. Known kinds of secret are removed from that code, but
+  other private data in it is not recognised.
 
 ## Settings
 
@@ -112,6 +115,9 @@ wrap     = true
 
 [activate]
 always = ["~/work/app"]    # sessions here start activated
+
+[commit]
+decrypt = "none"           # none | code: git-crypt files that suggestions may read
 
 [review]
 base = "origin/develop"    # default: origin's main, else main or master

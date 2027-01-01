@@ -204,6 +204,7 @@ class DiffmageApp(GitActions):
         self._drafts: dict[tuple[str, int, int], str] = {}
         self._commit_draft = ""  # One's own message, kept when the dialog was cancelled
         self._suggest_command = shlex.split(settings.commit.suggest)
+        self._decrypt = settings.commit.decrypt
         self._suggested: dict[str, list[str]] = {}  # By staged content
         self.run_git: commit.Runner | None = None  # Tests set it; else Git runs in the repository
         self._fetch_every = settings.commit.fetch_every

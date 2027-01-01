@@ -42,6 +42,7 @@ class GitActions(App[None]):
     _working: Working | None
     _commit_draft: str
     _suggest_command: list[str]
+    _decrypt: str
     _suggested: dict[str, list[str]]
     # The app's
     _workspace: Workspace
@@ -101,18 +102,21 @@ class GitActions(App[None]):
         if not snapshot.staged:
             self._say("Nothing staged")
             return
-        total = len({*snapshot.changed, *snapshot.staged, *snapshot.unstaged})
+        paths = {*snapshot.changed, *snapshot.staged, *snapshot.unstaged}
+        total = len(paths)
         staged = [snapshot.changed[p] for p in snapshot.staged if p in snapshot.changed]
-        reasons = messages.intent(snapshot.summary, staged)  # What the writing session recorded
         try:
-            key = messages.key(messages.staged_diff(workspace.repo) + reasons)
+            closed = messages.closed(workspace.repo, sorted(paths), self._decrypt)
+            # What the writing session recorded
+            reasons = messages.intent(snapshot.summary, staged, closed)
+            key = messages.key(messages.staged_diff(workspace.repo, self._decrypt) + reasons)
         except GitError as error:
             self._say(str(error), is_error=True)
             return
 
         # In a thread, only when asked. Kept while the staged content and its reasons stay the same.
         def suggest() -> list[str]:
-            found = messages.suggest(workspace.repo, self._suggest_command, reasons)
+            found = messages.suggest(workspace.repo, self._suggest_command, reasons, self._decrypt)
             self._suggested = {key: found}
             return found
 

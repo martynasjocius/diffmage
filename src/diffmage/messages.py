@@ -7,6 +7,9 @@ tools: the staged diff goes in as text, three lines come out. The command is a s
 
 The diff shows what changed, not why. So the prompt also carries what the session that wrote the
 code recorded in diffmage: the summaries and each block's what and why.
+
+A model may be somebody else's computer. So of a file that git-crypt encrypts it gets only the
+name, unless the user lets it read code ([commit] decrypt) and the file is code by its name.
 """
 
 from __future__ import annotations
@@ -14,10 +17,12 @@ from __future__ import annotations
 import hashlib
 import subprocess
 import tempfile
-from collections.abc import Iterable, Sequence
+from collections.abc import Collection, Iterable, Sequence
 
 from diffmage.git import GitError, Repo
+from diffmage.map_units import is_code
 from diffmage.model import SourceFile
+from diffmage.transcript import redact
 
 MAX_DIFF = 60_000  # Characters. Enough for a message; a huge diff only costs time.
 MAX_INTENT = 8_000  # Characters of recorded reasons; the start of a change says most
@@ -31,9 +36,25 @@ class SuggestError(Exception):
     """No suggestions. The message says why, in a few words."""
 
 
-def staged_diff(repo: Repo) -> str:
+def closed(repo: Repo, paths: Sequence[str], decrypt: str) -> set[str]:
+    """The encrypted files among the paths of which a model gets only the name."""
+    return {path for path in repo.encrypted(paths) if decrypt != "code" or not _may_open(path)}
+
+
+def _may_open(path: str) -> bool:
+    return is_code(path) and not path.lower().endswith(".sql")  # A database dump is data
+
+
+def staged_diff(repo: Repo, decrypt: str = "none") -> str:
+    """What is staged. Encrypted files are only named, or for code that may be read, added as
+    text without the secrets that can be recognised."""
     args = ("diff", "--cached", "--no-ext-diff", "--no-textconv", "--no-color", "--stat", "--patch")
-    return repo.git(*args, repo.base()).decode("utf-8", "replace")
+    diff = repo.git(*args, repo.base()).decode("utf-8", "replace")
+    if decrypt != "code":
+        return diff
+    code = [path for path in repo.staged(repo.base()) if _may_open(path)]
+    encrypted = repo.encrypted(code)
+    return diff + "".join(redact(repo.staged_decrypted(path)) for path in code if path in encrypted)
 
 
 def key(diff: str) -> str:
@@ -41,16 +62,19 @@ def key(diff: str) -> str:
     return hashlib.sha256(diff.encode()).hexdigest()
 
 
-def intent(summary: str, files: Iterable[SourceFile]) -> str:
+def intent(summary: str, files: Iterable[SourceFile], closed: Collection[str] = ()) -> str:
     """Why the staged files changed, as recorded by the session that wrote them, or "".
 
-    Outdated explanations describe code that is gone, so they are left out.
+    Outdated explanations describe code that is gone, so they are left out. So are those of
+    closed files, and then the summary of the whole change too, as it may tell what is in them.
     """
     rows: list[str] = []
-    if summary and not summary.startswith("(may be outdated)"):
+    if summary and not closed and not summary.startswith("(may be outdated)"):
         rows.append(f"The whole change (it may include what is not staged): {summary}")
     notes: list[str] = []  # After every file's summary, so a long file cannot crowd out the rest
     for file in files:
+        if file.path in closed:
+            continue
         current = [b.explanation for b in file.blocks if not b.outdated]
         if file.summary and not file.summary.startswith("(may be outdated)"):
             rows.append(f"{file.path}: {file.summary}")
@@ -115,11 +139,13 @@ def parse(output: str) -> list[str]:
     return sorted(result[:COUNT], key=len)
 
 
-def suggest(repo: Repo, command: Sequence[str], reasons: str = "") -> list[str]:
+def suggest(
+    repo: Repo, command: Sequence[str], reasons: str = "", decrypt: str = "none"
+) -> list[str]:
     """Ask the command for messages. Slow: call it away from the screen's thread."""
     if not command:
         raise SuggestError("Suggestions are off ([commit] suggest)")
-    diff = staged_diff(repo)
+    diff = staged_diff(repo, decrypt)
     try:
         recent = repo.git("log", "-10", "--format=%s").decode("utf-8", "replace").splitlines()
     except GitError:

@@ -18,6 +18,7 @@ CHOICES = {
     "scope": ("changed", "context"),
     "when": ("turn-end", "on-request"),
     "comments": ("full", "one-line", "hidden"),
+    "decrypt": ("none", "code"),
 }
 COLORS = tuple(
     prefix + name
@@ -77,6 +78,8 @@ SUGGEST = (
 class Commit:
     # Reads a prompt on stdin and prints three commit messages. Empty: no suggestions.
     suggest: str = SUGGEST
+    # Which git-crypt files that command may read decrypted. Of the others it gets only the name.
+    decrypt: str = "none"
     # Seconds between fetches in the background, so ↓ in the top line stays current. 0: off.
     fetch_every: int = 20
 
